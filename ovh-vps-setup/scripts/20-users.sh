@@ -79,3 +79,4 @@ install -d -o "$CLAUDE_USER" -g "$CLAUDE_USER" -m 750 "$CH/projects"
 echo
 ok "Users ready. Add this key to GitHub (repo Deploy key = read-only per repo, recommended):"
 cat "$CH/.ssh/id_ed25519_github.pub"
+info "Prompt shows '?' instead of arrows? Install the MesloLGS NF font on the computer you connect from (SKILL.md, Troubleshooting)."
