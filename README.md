@@ -6,6 +6,22 @@ Docker bound to localhost, Miniforge Python, and OpenBao for secrets with encryp
 Optional: generated secrets go straight to Bitwarden Secrets Manager, and a self-hosted OpenVPN
 gives private, TLS-protected access to OpenBao.
 
+## In short
+
+- **Goal:** turn a fresh OVH VPS into a safe home for projects that Claude builds and runs, in a
+  few guided steps you can re-run at any time.
+- **Locked-down access:** SSH with keys only on a custom port, a firewall that blocks everything
+  else, automatic bans for brute-force attempts, automatic security updates.
+- **Two accounts:** `root` for you, and a `claude` account without sudo (Docker only) that works on
+  projects.
+- **Every project in Docker:** each runs in its own containers, private to the server unless you
+  publish it on purpose.
+- **Secrets in OpenBao:** projects read passwords and API keys from a vault instead of files, with
+  daily encrypted backups to Google Drive.
+- **Optional extras:** generated secrets saved straight to Bitwarden, a self-hosted VPN (OpenVPN)
+  to reach the vault from your devices, and your own domain with a free certificate for it.
+- **Versioned:** each release is a git tag; the server runs a chosen tag and updates with git.
+
 See [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md) for what it builds and how to run it.
 
 ## Get it onto the VPS
