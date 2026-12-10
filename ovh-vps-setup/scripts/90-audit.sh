@@ -32,11 +32,12 @@ if [[ "${VPN_ENABLED:-no}" == yes ]]; then
   chk "VPN maintenance timer active"   "systemctl is-active vpn-maintain.timer"
   # Server + OpenBao certs live 90 days and renew at 60: under 21 left means renewal is failing.
   chk "VPN server/OpenBao certs valid 21+ days (auto-renewal working)" \
-      "for c in /etc/openvpn/server/server.crt \$( [ \"${VPN_OPENBAO:-yes}\" = yes ] && echo /etc/stunnel/openbao/cert.pem ); do openssl x509 -in \$c -noout -checkend 1814400 || exit 1; done"
+      "for c in /etc/openvpn/server/server.crt \$( [ \"${VPN_OPENBAO:-yes}\" = yes ] && echo /etc/stunnel/openbao$( [[ -n "${OPENBAO_DOMAIN:-}" ]] && echo -le )/cert.pem ); do openssl x509 -in \$c -noout -checkend 1814400 || exit 1; done"
   chk "VPN CA and device certs valid 60+ days (else: vpn-client renew <name>)" \
       "for c in /etc/openvpn/pki/ca.crt /etc/openvpn/pki/issued/*.crt; do openssl x509 -in \$c -noout -checkend 5184000 || { echo \$c; exit 1; }; done"
   if [[ "${VPN_OPENBAO:-yes}" == yes ]]; then
     chk "OpenBao TLS front running"    "systemctl is-active stunnel@openbao"
+    [[ -z "${OPENBAO_DOMAIN:-}" ]] || chk "certbot renewal timer active" "systemctl is-active certbot.timer"
     chk "Port 8443 open on tun0 only"  "ufw status | grep -q '8443/tcp on tun0' && ! ufw status | grep 8443 | grep -v 'on tun0'"
   fi
 fi
