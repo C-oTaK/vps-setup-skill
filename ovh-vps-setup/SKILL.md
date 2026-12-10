@@ -54,14 +54,18 @@ step before running it and read its output before the next one.
 
 #### Bitwarden Secrets Manager setup (optional, `BWS_ENABLED=yes`)
 Done by the person in the Bitwarden web app; never ask them to paste the token into the chat.
-1. Organization > **Secrets Manager** (the free plan is enough). Create a project, e.g. `vps`.
-2. **Machine accounts** > New: e.g. `vps-claude`. In its **Projects** tab give it **Can read, write**
-   on the `vps` project only, and nothing else.
-3. Its **Access tokens** tab > Create access token, with an expiry (e.g. 30 days). Copy it to their
-   password manager for now; the scripts ask for it at a hidden prompt.
-4. Put the project's **ID** (a UUID shown in the project's settings) in `BWS_PROJECT_ID`, and
-   `BWS_SERVER_URL="https://vault.bitwarden.eu"` if their account is on the EU cloud.
-5. `BWS_KEEP_TOKEN`: `no` (default) keeps the token in RAM only until reboot or `bws-forget`;
+1. Create a free **organization** (or use an existing one) and turn on **Secrets Manager** for it
+   (product switcher, top left). The free plan is enough.
+2. **Projects** > New project: `vps`.
+3. **Machine accounts** > New machine account: `claude-vps`. In its **Projects** tab add `vps` with
+   **Can read, write**, and nothing else.
+4. Its **Access tokens** tab > Create access token, with an expiry (e.g. 30 days). Copy it to their
+   password manager for now; it is typed only at the hidden prompt of `15-bws.sh` on the VPS.
+5. `config.env`: `BWS_ENABLED="yes"`. `BWS_PROJECT_NAME="vps"` is the default (the script finds
+   the project's ID itself; set `BWS_PROJECT_ID` only if two projects share the name). Add
+   `BWS_SERVER_URL="https://vault.bitwarden.eu"` if their account is on the EU cloud
+   (they log in at vault.bitwarden.eu).
+6. `BWS_KEEP_TOKEN`: `no` (default) keeps the token in RAM only until reboot or `bws-forget`;
    `yes` keeps it in `/etc/bws/token` (root, 0600) for later re-runs.
 
 Secrets stored, as `<SERVER_HOSTNAME>/<name>` in that project:
