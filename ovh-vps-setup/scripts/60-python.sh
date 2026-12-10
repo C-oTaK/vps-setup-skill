@@ -9,7 +9,8 @@ set -euo pipefail
 if [[ ! -d ~/miniforge3 ]]; then
   f="Miniforge3-$(uname)-$(uname -m).sh"
   base="https://github.com/conda-forge/miniforge/releases/latest/download"
-  cd "$(mktemp -d)"
+  d="$(mktemp -d)"; trap "rm -rf -- $d" EXIT
+  cd "$d"
   curl -fsSLO "$base/$f" && curl -fsSLO "$base/$f.sha256"
   sha256sum -c "$f.sha256"
   bash "$f" -b -p ~/miniforge3
