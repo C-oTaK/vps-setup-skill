@@ -39,7 +39,7 @@ fi
 write_file /usr/local/sbin/bws-forget 0750 <<'CONF' || (( $? == 1 ))
 #!/bin/sh
 # Remove the Bitwarden SM access token from this server. Revoke it in Bitwarden too.
-rm -f /run/ovh-vps-setup/bws-token /etc/bws/token
+rm -f /run/ovh-vps-setup/bws-token /run/ovh-vps-setup/bws-project-id /etc/bws/token
 rm -rf /root/.config/bws/state
 echo "Bitwarden SM token removed from this server. Revoke it in Bitwarden: Machine accounts > Access tokens."
 CONF

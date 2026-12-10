@@ -61,6 +61,7 @@ bao_sealed() {
 # (/run/ovh-vps-setup, gone at reboot) unless BWS_KEEP_TOKEN=yes keeps it in /etc/bws/token (0600).
 BWS_RUN_TOKEN=/run/ovh-vps-setup/bws-token
 BWS_KEPT_TOKEN=/etc/bws/token
+BWS_PROJECT_CACHE=/run/ovh-vps-setup/bws-project-id   # resolved project UUID, not a secret
 
 bws_enabled() { [[ "${BWS_ENABLED:-no}" == yes ]]; }
 
@@ -75,7 +76,6 @@ bws_token_file() {
 bws_login() {
   bws_enabled || return 0
   command -v bws >/dev/null || die "bws is not installed. Run 15-bws.sh first."
-  [[ "${BWS_PROJECT_ID:-}" =~ ^[0-9a-f-]{36}$ ]] || die "BWS_PROJECT_ID must be the UUID of your Bitwarden SM project."
   if ! bws_token_file >/dev/null; then
     local t
     read -rsp "Bitwarden SM access token (input hidden): " t; echo
@@ -84,6 +84,18 @@ bws_login() {
     ( umask 077; printf '%s' "$t" > "$BWS_RUN_TOKEN" )
     unset t
   fi
+  [[ -n "${BWS_PROJECT_ID:-}" || ! -s "$BWS_PROJECT_CACHE" ]] || BWS_PROJECT_ID="$(<"$BWS_PROJECT_CACHE")"
+  if [[ -z "${BWS_PROJECT_ID:-}" ]]; then
+    # Look the project up by name; the machine account only sees the projects it was given.
+    local name="${BWS_PROJECT_NAME:-vps}" list n
+    list="$(bws_cli project list -o json)" || die "bws cannot list projects (wrong token or server URL?)."
+    n="$(jq --arg n "$name" '[.[] | select(.name == $n)] | length' <<<"$list")"
+    [[ "$n" == 1 ]] || die "Expected 1 Bitwarden SM project named '$name', found $n. Set BWS_PROJECT_ID."
+    BWS_PROJECT_ID="$(jq -r --arg n "$name" '.[] | select(.name == $n) | .id' <<<"$list")"
+  fi
+  install -d -m 700 "$(dirname "$BWS_PROJECT_CACHE")"
+  printf '%s\n' "$BWS_PROJECT_ID" > "$BWS_PROJECT_CACHE"
+  [[ "$BWS_PROJECT_ID" =~ ^[0-9a-f-]{36}$ ]] || die "BWS_PROJECT_ID must be a project UUID."
   bws_cli project get "$BWS_PROJECT_ID" -o none \
     || die "bws cannot read project $BWS_PROJECT_ID (wrong token, server or project access)."
 }
@@ -104,6 +116,8 @@ bws_cli() {
 # second the call lasts; see "Security notes" in SKILL.md.
 bws_put() {
   local key="$1" val id note=()
+  [[ -n "${BWS_PROJECT_ID:-}" || ! -s "$BWS_PROJECT_CACHE" ]] || BWS_PROJECT_ID="$(<"$BWS_PROJECT_CACHE")"
+  [[ -n "${BWS_PROJECT_ID:-}" ]] || { warn "bws_put: no project; run bws_login first."; return 1; }
   [[ -z "${2:-}" ]] || note=(--note "$2")
   # Explicit returns: callers may run this where set -e is off (if/||) and must see a failure.
   val="$(cat)" || return 1
