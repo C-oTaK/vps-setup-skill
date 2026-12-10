@@ -25,6 +25,15 @@ chk "OpenBao running"                "docker ps --format '{{.Names}}' | grep -qx
 chk "OpenBao unsealed"               "docker exec openbao bao status -format=json | jq -e '.sealed==false'"
 chk "Seal key is mode 400 (auto)"    "! ls /opt/openbao/seal/*.key 2>/dev/null | grep -q . || [ \"$(stat -c %a /opt/openbao/seal/*.key | sort -u)\" = 400 ]"
 chk "OpenBao only on localhost"      "! ss -tlnH | awk '{print \$4}' | grep -E ':8200$' | grep -vE '^127\.0\.0\.1:'"
+if [[ "${VPN_ENABLED:-no}" == yes ]]; then
+  chk "OpenVPN running"                "systemctl is-active openvpn-server@server"
+  chk "VPN revocation list valid 30+ days" "[ \$(date -d \"\$(openssl crl -in /etc/openvpn/server/crl.pem -noout -nextupdate | cut -d= -f2)\" +%s) -gt \$(date -d '+30 days' +%s) ]"
+  chk "No routing/NAT through the VPN" "ufw status verbose | grep -q 'deny (routed)'"
+  if [[ "${VPN_OPENBAO:-yes}" == yes ]]; then
+    chk "OpenBao TLS front running"    "systemctl is-active stunnel@openbao"
+    chk "Port 8443 open on tun0 only"  "ufw status | grep -q '8443/tcp on tun0' && ! ufw status | grep 8443 | grep -v 'on tun0'"
+  fi
+fi
 chk "Backup timer active"            "systemctl is-active openbao-backup.timer"
 chk "Backup less than 2 days old"    "find $BACKUP_DIR -name '*.snap' -mtime -2 | grep -q ."
 chk "Reboot not pending"             "[ ! -f /var/run/reboot-required ]"
