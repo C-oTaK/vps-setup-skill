@@ -24,8 +24,9 @@ if [[ -n "$ADMIN_USER" ]]; then
     adduser --disabled-password --gecos "" --shell /usr/bin/zsh "$ADMIN_USER"; ok "created $ADMIN_USER"
   fi
   chsh -s /usr/bin/zsh "$ADMIN_USER"
-  add_key "/home/$ADMIN_USER" "$ADMIN_USER"
-  chmod 750 "/home/$ADMIN_USER"
+  AH="$(user_home "$ADMIN_USER")"
+  add_key "$AH" "$ADMIN_USER"
+  chmod 750 "$AH"
   usermod -aG sudo "$ADMIN_USER"
   if [[ "$(passwd -S "$ADMIN_USER" | awk '{print $2}')" != P ]]; then
     info "Choose the sudo password for $ADMIN_USER (save it in your password manager)."
@@ -60,7 +61,7 @@ install_omz() { # user home
   chown "$u:$u" "$rc"
 }
 install_omz root /root
-[[ -z "$ADMIN_USER" ]] || install_omz "$ADMIN_USER" "/home/$ADMIN_USER"
+[[ -z "$ADMIN_USER" ]] || install_omz "$ADMIN_USER" "$(user_home "$ADMIN_USER")"
 install_omz "$CLAUDE_USER" "/home/$CLAUDE_USER"
 
 # GitHub key for claude

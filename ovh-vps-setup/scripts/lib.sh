@@ -14,6 +14,7 @@ trap 'die "line $LINENO: $BASH_COMMAND"' ERR
 
 # The account you SSH in as: ADMIN_USER when set, else root.
 login_user() { echo "${ADMIN_USER:-root}"; }
+user_home() { getent passwd "$1" | cut -d: -f6; }
 require_root() { [[ $EUID -eq 0 ]] || die "Run as root (sudo -i)."; }
 
 # Settings come from OpenBao (vps-setup-skill/config/init) once 71-openbao-init.sh imported them;
@@ -51,6 +52,9 @@ load_config() {
     [[ "$ADMIN_USER" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || die "ADMIN_USER must be lowercase letters, digits and hyphens (e.g. otak-vps)."
     [[ "$ADMIN_USER" != root && "$ADMIN_USER" != ubuntu && "$ADMIN_USER" != "${CLAUDE_USER:-}" ]] \
       || die "ADMIN_USER must differ from root, ubuntu and CLAUDE_USER."
+    # An existing account must be a regular one, not a system account such as nobody or sshd.
+    local uid; uid="$(id -u "$ADMIN_USER" 2>/dev/null || true)"
+    [[ -z "$uid" ]] || (( uid >= 1000 && uid < 60000 )) || die "ADMIN_USER $ADMIN_USER is a system account: pick another name."
   else
     ROOT_SSH_LOGIN=yes   # root is the only login then
   fi

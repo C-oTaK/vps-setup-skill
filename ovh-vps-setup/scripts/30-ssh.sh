@@ -6,7 +6,7 @@
 #            no root login.
 source "$(dirname "$0")/lib.sh"; require_root; load_config
 
-homes=(/root "/home/$CLAUDE_USER"); [[ -z "$ADMIN_USER" ]] || homes+=("/home/$ADMIN_USER")
+homes=(/root "/home/$CLAUDE_USER"); [[ -z "$ADMIN_USER" ]] || homes+=("$(user_home "$ADMIN_USER")")
 for h in "${homes[@]}"; do
   [[ -s "$h/.ssh/authorized_keys" ]] || die "$h has no authorized_keys. Run 20-users.sh first."
 done
@@ -85,7 +85,7 @@ if [[ -f "$CONF" ]] && [[ "$(grep -c '^Port ' "$CONF")" == 1 ]] && grep -qx "Por
 fi
 if [[ "$final" == no && ( "$SSH_PORT" != 22 || "$ROOT_SSH_LOGIN" == no ) ]]; then
   ports=(22); [[ "$SSH_PORT" == 22 ]] || ports+=("$SSH_PORT")
-  [[ "$SSH_PORT" == 22 ]] || { ufw_active && ufw limit "$SSH_PORT/tcp" comment 'SSH (rate limited)'; }
+  if [[ "$SSH_PORT" != 22 ]] && ufw_active; then ufw limit "$SSH_PORT/tcp" comment 'SSH (rate limited)'; fi
   render yes "${ports[@]}"; apply "${ports[@]}"
   warn "Phase 1: SSH listens on ${ports[*]}; root can still log in."
   [[ "$SSH_PORT" == 22 ]] || warn "If you use OVH's Edge Network Firewall, allow TCP $SSH_PORT there now."

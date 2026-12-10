@@ -18,7 +18,7 @@ ersa() { /usr/share/easy-rsa/easyrsa "$@" >/dev/null 2>&1 || { /usr/share/easy-r
 SRV=/etc/openvpn/server
 STL=/etc/stunnel/openbao
 # Profiles go to your login's home so you can scp them (root may not log in over SSH).
-OWNER="$(login_user)"; OUT=/root/vpn-clients; [[ "$OWNER" == root ]] || OUT="/home/$OWNER/vpn-clients"
+OWNER="$(login_user)"; OUT=/root/vpn-clients; [[ "$OWNER" == root ]] || OUT="$(user_home "$OWNER")/vpn-clients"
 TMPD="$(mktemp -d)"
 # The CA key lives in OpenBao (vps-setup-skill/config/vpn). It is fetched into RAM only while this
 # command runs; $EASYRSA_PKI/private/ca.key is a symlink to that RAM file.
@@ -154,7 +154,7 @@ revoke_client() { # name
   [[ -e "$EASYRSA_PKI/issued/$n.crt" ]] || die "No device named $n."
   ersa revoke "$n"
   publish_crl
-  rm -f "$OUT/$n.ovpn"
+  rm -f "$OUT/$n.ovpn" "/root/vpn-clients/$n.ovpn"   # also the old place, from before ADMIN_USER
   echo "Revoked $n. Its profile no longer connects."
   notify warning "VPN device **$n** revoked: its profile no longer connects."
 }
