@@ -26,7 +26,7 @@ SRV=/etc/openvpn/server
 
 # --- PKI ----------------------------------------------------------------------------------------------
 # CA (10 years, no passphrase so renewals run unattended; root only) and device certificates
-# are managed by easy-rsa. The server and OpenBao TLS certificates are short-lived (90 days) and
+# are managed by easy-rsa; the CA key itself is kept in OpenBao, not on disk. The server and OpenBao TLS certificates are short-lived (90 days) and
 # re-issued by `vpn-client maintain` from a weekly timer.
 NEW_CA=0
 if [[ ! -s "$EASYRSA_PKI/ca.crt" ]]; then
@@ -36,6 +36,16 @@ if [[ ! -s "$EASYRSA_PKI/ca.crt" ]]; then
   ok "VPN CA created (key stays in $EASYRSA_PKI/private, root only)."
 fi
 chmod 700 "$EASYRSA_PKI"
+# The CA key moves into OpenBao (config/vpn); vpn-client fetches it into RAM only while signing.
+ob_job_token vpn
+CAKEY="$EASYRSA_PKI/private/ca.key"
+if [[ -f "$CAKEY" && ! -L "$CAKEY" ]]; then
+  jq -Rs '{ca_key: .}' < "$CAKEY" | ob_put vpn
+  [[ "$(ob_get vpn ca_key)" == "$(<"$CAKEY")" ]] || die "CA key read back from OpenBao differs; file kept."
+  shred -u "$CAKEY"
+  ok "VPN CA key stored in OpenBao ($OB_MOUNT/config/vpn) and removed from disk."
+fi
+ln -sfn "$OB_RUN/vpn-ca.key" "$CAKEY"
 install -d -m 755 "$SRV"
 install -m 0644 "$EASYRSA_PKI/ca.crt" "$SRV/ca.crt"
 [[ -s "$SRV/tls-crypt.key" ]] || { openvpn --genkey secret "$SRV/tls-crypt.key"; chmod 600 "$SRV/tls-crypt.key"; }

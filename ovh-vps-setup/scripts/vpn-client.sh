@@ -18,7 +18,18 @@ ersa() { /usr/share/easy-rsa/easyrsa "$@" >/dev/null 2>&1 || { /usr/share/easy-r
 SRV=/etc/openvpn/server
 STL=/etc/stunnel/openbao
 OUT=/root/vpn-clients
-TMPD="$(mktemp -d)"; trap 'rm -rf -- "$TMPD"' EXIT
+TMPD="$(mktemp -d)"
+# The CA key lives in OpenBao (vps-setup-skill/config/vpn). It is fetched into RAM only while this
+# command runs; $EASYRSA_PKI/private/ca.key is a symlink to that RAM file.
+CA_RAM="$OB_RUN/vpn-ca.key"
+ca_load() {
+  [[ -s "$CA_RAM" ]] && return 0
+  install -d -m 700 "$OB_RUN"
+  ( umask 077; ob_get vpn ca_key > "$CA_RAM" ) || die "Cannot read the VPN CA key from OpenBao (is it unsealed?)."
+  ob_renew vpn
+}
+cleanup() { rm -rf -- "$TMPD"; [[ ! -e "$CA_RAM" ]] || shred -u "$CA_RAM"; ob_cleanup; }
+trap cleanup EXIT
 SERVER_DAYS=90     # server + OpenBao TLS certificates: short-lived, renewed automatically
 RENEW_DAYS=60      # renew when fewer days than this remain (about every 30 days)
 
@@ -81,8 +92,8 @@ renew_server() { # force(yes|no)
     ok "VPN server certificate renewed, valid until $(enddate "$SRV/server.crt")"
     cat "$SRV/server.crt" "$SRV/server.key" | bws_save vpn-server-cert "OpenVPN server certificate + key ($SERVER_DAYS days, auto-renewed)"
   fi
-  # With OPENBAO_DOMAIN, stunnel uses the Let's Encrypt certificate that certbot renews instead.
-  if [[ "${VPN_OPENBAO:-yes}" == yes && -z "${OPENBAO_DOMAIN:-}" ]] && { [[ $force == yes ]] || expires_soon "$STL/cert.pem" "$RENEW_DAYS"; }; then
+  # Once OPENBAO_DOMAIN has its Let's Encrypt certificate, certbot renews that one instead.
+  if [[ "${VPN_OPENBAO:-yes}" == yes ]] && [[ -z "${OPENBAO_DOMAIN:-}" || ! -s /etc/stunnel/openbao-le/cert.pem ]] && { [[ $force == yes ]] || expires_soon "$STL/cert.pem" "$RENEW_DAYS"; }; then
     install -d -m 750 -o root -g stunnel4 "$STL"
     issue_server openbao "IP:$VPN_IP,DNS:openbao.vpn" "$STL/cert.pem" "$STL/key.pem" stunnel4
     systemctl try-restart stunnel@openbao
@@ -142,6 +153,9 @@ revoke_client() { # name
   echo "Revoked $n. Its profile no longer connects."
 }
 
+case "${1:-}" in
+  add|renew|revoke|renew-server|maintain|refresh-crl|backup) ca_load ;;
+esac
 case "${1:-}" in
   add)    name_ok "${2:-}"; add_client "$2" ;;
   renew)  name_ok "${2:-}"; revoke_client "$2"; add_client "$2" ;;
