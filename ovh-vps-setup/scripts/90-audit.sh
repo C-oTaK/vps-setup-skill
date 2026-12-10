@@ -20,7 +20,7 @@ chk "No passwordless sudo"           "! grep -rqs NOPASSWD /etc/sudoers /etc/sud
 chk "$CLAUDE_USER has no sudo"       "! id -nG $CLAUDE_USER | grep -qw sudo"
 chk "Docker default bind 127.0.0.1"  "jq -e '.ip==\"127.0.0.1\"' /etc/docker/daemon.json"
 chk "No container published on 0.0.0.0 (except 80/443)" \
-    "! docker ps --format '{{.Ports}}' | tr ',' '\n' | grep -E '0\.0\.0\.0:|\[::\]:' | grep -vE ':(80|443)->'"
+    "! docker ps --format '{{.Ports}}' | tr ',' '\n' | grep -E '(^|[[:space:]])(0\.0\.0\.0:|\[::\]:|:::)' | grep -vE ':(80|443)->'"
 chk "OpenBao running"                "docker ps --format '{{.Names}}' | grep -qx openbao"
 chk "OpenBao unsealed"               "docker exec openbao bao status -format=json | jq -e '.sealed==false'"
 chk "Seal key is mode 400 (auto)"    "! ls /opt/openbao/seal/*.key 2>/dev/null | grep -q . || [ \"$(stat -c %a /opt/openbao/seal/*.key | sort -u)\" = 400 ]"
