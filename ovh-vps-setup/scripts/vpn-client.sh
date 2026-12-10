@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Manage the OpenVPN PKI. Installed as /usr/local/sbin/vpn-client by 72-vpn.sh.
-#   vpn-client add <name>        new device: certificate + /root/vpn-clients/<name>.ovpn
+#   vpn-client add <name>        new device: certificate + ~<your login>/vpn-clients/<name>.ovpn
 #   vpn-client renew <name>      new profile for a device whose certificate is expiring
 #   vpn-client revoke <name>     cut off a lost or retired device (on its next connect)
 #   vpn-client list              devices with their expiry dates
@@ -17,7 +17,8 @@ export EASYRSA=/usr/share/easy-rsa EASYRSA_PKI=/etc/openvpn/pki EASYRSA_BATCH=1 
 ersa() { /usr/share/easy-rsa/easyrsa "$@" >/dev/null 2>&1 || { /usr/share/easy-rsa/easyrsa "$@"; die "easyrsa $1 failed"; }; }
 SRV=/etc/openvpn/server
 STL=/etc/stunnel/openbao
-OUT=/root/vpn-clients
+# Profiles go to your login's home so you can scp them (root may not log in over SSH).
+OWNER="$(login_user)"; OUT=/root/vpn-clients; [[ "$OWNER" == root ]] || OUT="$(user_home "$OWNER")/vpn-clients"
 TMPD="$(mktemp -d)"
 # The CA key lives in OpenBao (vps-setup-skill/config/vpn). It is fetched into RAM only while this
 # command runs; $EASYRSA_PKI/private/ca.key is a symlink to that RAM file.
@@ -109,7 +110,7 @@ add_client() { # name
   [[ "$n" != server && "$n" != openbao ]] || die "Reserved name."
   [[ ! -e "$EASYRSA_PKI/issued/$n.crt" ]] || die "$n already exists: use renew, or revoke it first."
   ersa build-client-full "$n" nopass
-  install -d -m 700 "$OUT"
+  install -d -m 700 -o "$OWNER" -g "$OWNER" "$OUT"
   ( umask 077
     cat <<CONF > "$OUT/$n.ovpn"
 # OpenVPN profile "$n" for $VPN_PUBLIC_HOST. Contains this device's private key: keep it secret.
@@ -140,6 +141,7 @@ $(cat "$SRV/tls-crypt.key")
 </tls-crypt>
 CONF
   )
+  chown "$OWNER:$OWNER" "$OUT/$n.ovpn"
   rm -f "$EASYRSA_PKI/private/$n.key"   # only the profile holds it now
   bws_save "vpn-client-$n.ovpn" "OpenVPN profile for device $n, valid until $(enddate "$EASYRSA_PKI/issued/$n.crt")" < "$OUT/$n.ovpn"
   echo "Profile: $OUT/$n.ovpn (valid until $(enddate "$EASYRSA_PKI/issued/$n.crt"))"
@@ -152,7 +154,7 @@ revoke_client() { # name
   [[ -e "$EASYRSA_PKI/issued/$n.crt" ]] || die "No device named $n."
   ersa revoke "$n"
   publish_crl
-  rm -f "$OUT/$n.ovpn"
+  rm -f "$OUT/$n.ovpn" "/root/vpn-clients/$n.ovpn"   # also the old place, from before ADMIN_USER
   echo "Revoked $n. Its profile no longer connects."
   notify warning "VPN device **$n** revoked: its profile no longer connects."
 }

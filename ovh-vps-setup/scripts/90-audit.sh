@@ -8,7 +8,15 @@ sshv() { sshd -T 2>/dev/null | grep -qi "^$1 $2$"; }
 
 [[ "$HOSTNAME_FROM_CONFIG" == no ]] || chk "Hostname is $SERVER_HOSTNAME (kept across reboots)" \
     "[ \"$(hostnamectl --static 2>/dev/null || hostname)\" = \"$SERVER_HOSTNAME\" ] && { [ ! -d /etc/cloud/cloud.cfg.d ] || grep -qs '^preserve_hostname: true' /etc/cloud/cloud.cfg.d/99-vps-setup-hostname.cfg; }"
-chk "SSH: root key-only"             "sshv permitrootlogin without-password || sshv permitrootlogin prohibit-password"
+if [[ "$ROOT_SSH_LOGIN" == no ]]; then
+  chk "SSH: root login refused"      "sshv permitrootlogin no"
+else
+  chk "SSH: root key-only"           "sshv permitrootlogin without-password || sshv permitrootlogin prohibit-password"
+fi
+if [[ -n "$ADMIN_USER" ]]; then
+  chk "$ADMIN_USER has sudo with a password" "id -nG $ADMIN_USER | grep -qw sudo && [ \"\$(passwd -S $ADMIN_USER | awk '{print \$2}')\" = P ]"
+  chk "SSH: $ADMIN_USER allowed"     "sshd -T | grep -i '^allowusers' | grep -qw $ADMIN_USER"
+fi
 chk "SSH: passwords disabled"        "sshv passwordauthentication no"
 chk "SSH: AllowUsers set"            "sshd -T | grep -qi '^allowusers'"
 chk "SSH: on port $SSH_PORT only"     "[ \"$(sshd -T | awk '/^port /{print $2}' | xargs)\" = \"$SSH_PORT\" ]"

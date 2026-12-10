@@ -12,8 +12,9 @@ gives private, TLS-protected access to OpenBao.
   few guided steps you can re-run at any time.
 - **Locked-down access:** SSH with keys only on a custom port, a firewall that blocks everything
   else, automatic bans for brute-force attempts, automatic security updates.
-- **Two accounts:** `root` for you, and a `claude` account without sudo (Docker only) that works on
-  projects.
+- **Two accounts:** your own login (named in the config, e.g. `otak-vps`, with sudo behind a
+  password; root can't log in over SSH), and a `claude` account without sudo (Docker only) that
+  works on projects.
 - **Every project in Docker:** each runs in its own containers, private to the server unless you
   publish it on purpose.
 - **Secrets in OpenBao:** projects read passwords and API keys from a vault instead of files, with

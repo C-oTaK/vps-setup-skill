@@ -12,6 +12,9 @@ warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 die()  { echo -e "${RED}[FAIL]${NC} $*" >&2; exit 1; }
 trap 'die "line $LINENO: $BASH_COMMAND"' ERR
 
+# The account you SSH in as: ADMIN_USER when set, else root.
+login_user() { echo "${ADMIN_USER:-root}"; }
+user_home() { getent passwd "$1" | cut -d: -f6; }
 require_root() { [[ $EUID -eq 0 ]] || die "Run as root (sudo -i)."; }
 
 # Settings come from OpenBao (vps-setup-skill/config/init) once 71-openbao-init.sh imported them;
@@ -43,6 +46,19 @@ load_config() {
     SERVER_HOSTNAME="$(hostname -s)"
   fi
   [[ "${ADMIN_SSH_PUBKEY:-}" =~ ^ssh-(ed25519|rsa)|^ecdsa- ]] || die "ADMIN_SSH_PUBKEY is not a public key."
+  # Your own login (sudo with a password). Empty = log in as root, as before.
+  ADMIN_USER="${ADMIN_USER:-}"; ROOT_SSH_LOGIN="${ROOT_SSH_LOGIN:-no}"
+  if [[ -n "$ADMIN_USER" ]]; then
+    [[ "$ADMIN_USER" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || die "ADMIN_USER must be lowercase letters, digits and hyphens (e.g. otak-vps)."
+    [[ "$ADMIN_USER" != root && "$ADMIN_USER" != ubuntu && "$ADMIN_USER" != "${CLAUDE_USER:-}" ]] \
+      || die "ADMIN_USER must differ from root, ubuntu and CLAUDE_USER."
+    # An existing account must be a regular one, not a system account such as nobody or sshd.
+    local uid; uid="$(id -u "$ADMIN_USER" 2>/dev/null || true)"
+    [[ -z "$uid" ]] || (( uid >= 1000 && uid < 60000 )) || die "ADMIN_USER $ADMIN_USER is a system account: pick another name."
+  else
+    ROOT_SSH_LOGIN=yes   # root is the only login then
+  fi
+  [[ "$ROOT_SSH_LOGIN" =~ ^(yes|no)$ ]] || die "ROOT_SSH_LOGIN must be yes or no."
   : "${CLAUDE_USER:?}" "${SSH_PORT:?}"
   [[ "$SSH_PORT" =~ ^[0-9]+$ ]] && (( SSH_PORT == 22 || (SSH_PORT >= 1024 && SSH_PORT <= 65535) )) \
     || die "SSH_PORT must be 22 or 1024-65535."
