@@ -60,15 +60,30 @@ export BAO_TOKEN
 bao secrets list -format=json | jq -e '."secret/"' >/dev/null || bao secrets enable -path=secret kv-v2
 bao audit list -format=json | jq -e '."file/"' >/dev/null || bao audit enable file file_path=/openbao/logs/audit.log
 
-bao policy write backup - <<'HCL'
-path "sys/storage/raft/snapshot" { capabilities = ["read"] }
-path "auth/token/renew-self"     { capabilities = ["update"] }
-HCL
-install -d -m 700 /etc/openbao-backup
-if [[ ! -s /etc/openbao-backup/token ]]; then
-  bao token create -policy=backup -period=768h -orphan -display-name=backup -field=token \
-    > /etc/openbao-backup/token
-  chmod 600 /etc/openbao-backup/token
+# --- Server settings and job tokens (vps-setup-skill/config/...) -----------------------------------
+install -d -m 700 /etc/vps-setup
+write_file /etc/vps-setup/skill.env 0600 <<CONF || (( $? == 1 ))
+SKILL_DIR="$SKILL_DIR"
+CONF
+install -m 0750 "$SKILL_DIR/scripts/vps-config.sh" /usr/local/sbin/vps-config
+# Backup job: raft snapshots + its own config/backup (write too, to keep rclone's refreshed Drive token).
+ob_job_token backup '
+path "sys/storage/raft/snapshot"              { capabilities = ["read"] }
+path "vps-setup-skill/data/config/backup"     { capabilities = ["read", "create", "update"] }'
+rm -f /etc/openbao-backup/token   # from earlier versions of this skill
+[[ ! -f "$SKILL_DIR/config.env" ]] || config_import "$SKILL_DIR/config.env"
+
+# Bitwarden token for unattended jobs (BWS_KEEP_TOKEN=yes): kept in OpenBao, not in a file.
+if bws_enabled && [[ "${BWS_KEEP_TOKEN:-no}" == yes ]] && bws_token_file >/dev/null; then
+  jq -Rs '{access_token: .}' < "$(bws_token_file)" | ob_put bitwarden
+  ob_job_token bitwarden
+  rm -f "$BWS_KEPT_TOKEN"
+  ok "Bitwarden SM token stored in OpenBao (config/bitwarden)."
 fi
-ok "KV v2 at secret/, file audit log on, backup token stored in /etc/openbao-backup/token."
+
+# Short-lived admin token (2 h, RAM only) so the next setup steps do not ask again.
+install -d -m 700 "$OB_RUN"
+( umask 077; bao token create -ttl=2h -display-name=setup -field=token > "$OB_SETUP_TOKEN" )
+
+ok "KV v2 at secret/ for projects, $OB_MOUNT/ for this server's own settings, audit log on."
 warn "Next: create your own admin login (userpass or similar), then revoke the root token: bao token revoke -self"

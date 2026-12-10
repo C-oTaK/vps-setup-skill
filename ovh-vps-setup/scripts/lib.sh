@@ -14,15 +14,45 @@ trap 'die "line $LINENO: $BASH_COMMAND"' ERR
 
 require_root() { [[ $EUID -eq 0 ]] || die "Run as root (sudo -i)."; }
 
+# Settings come from OpenBao (vps-setup-skill/config/init) once 71-openbao-init.sh imported them;
+# config.env is only the first-run bootstrap and can be deleted after that (vps-config).
 load_config() {
-  local cfg="$SKILL_DIR/config.env"
-  [[ -f "$cfg" ]] || die "Missing $cfg (copy config.env.example and fill it in)."
-  # shellcheck disable=SC1090
-  source "$cfg"
+  local cfg="$SKILL_DIR/config.env" from_ob=""
+  if [[ -s "$OB_TOKENS/init" ]] && command -v docker >/dev/null; then
+    from_ob="$(ob_get init config_env 2>/dev/null || true)"
+  fi
+  if [[ -n "$from_ob" ]]; then
+    # shellcheck disable=SC1090
+    source <(printf '%s\n' "$from_ob")
+    if [[ -f "$cfg" ]] && ! diff -q <(config_settings < "$cfg") <(config_settings <<<"$from_ob") >/dev/null; then
+      warn "config.env differs from the settings in OpenBao, which win. To apply the file: vps-config import $cfg"
+    fi
+  else
+    [[ -f "$cfg" ]] || die "Missing $cfg and no settings in OpenBao yet (copy config.env.example and fill it in)."
+    # shellcheck disable=SC1090
+    source "$cfg"
+  fi
   [[ "${ADMIN_SSH_PUBKEY:-}" =~ ^ssh-(ed25519|rsa)|^ecdsa- ]] || die "ADMIN_SSH_PUBKEY is not a public key."
   : "${CLAUDE_USER:?}" "${SSH_PORT:?}"
   [[ "$SSH_PORT" =~ ^[0-9]+$ ]] && (( SSH_PORT == 22 || (SSH_PORT >= 1024 && SSH_PORT <= 65535) )) \
     || die "SSH_PORT must be 22 or 1024-65535."
+}
+
+# Settings lines of a config.env (no comments, no blank lines, no secrets).
+CONFIG_SECRET_KEYS='DISCORD_WEBHOOK_URL'
+config_settings() { grep -vE '^\s*(#|$)' | grep -vE "^(${CONFIG_SECRET_KEYS})=" || true; }
+
+# config_import <file>: settings -> config/init, secrets -> their own paths. Needs an admin token.
+config_import() {
+  local f="$1" webhook
+  [[ -s "$f" ]] || die "No $f to import."
+  config_settings < "$f" | jq -Rs '{config_env: .}' | ob_put init
+  webhook="$( ( source "$f"; printf '%s' "${DISCORD_WEBHOOK_URL:-}" ) )"
+  [[ -z "$webhook" ]] || jq -n --arg u "$webhook" '{webhook_url: $u}' | ob_put alerts
+  ob_job_token init
+  [[ "$(ob_get init config_env | config_settings)" == "$(config_settings < "$f")" ]] \
+    || die "Settings read back from OpenBao do not match $f."
+  ok "Settings imported to OpenBao ($OB_MOUNT/config/init)${webhook:+, Discord webhook to config/alerts}."
 }
 
 # Write a file only if content differs.
@@ -55,19 +85,107 @@ bao_sealed() {
   echo "$s"
 }
 
+# --- Secrets at run time from OpenBao --------------------------------------------------------------
+# Layout: KV v2 mount "vps-setup-skill", one path per consumer, each read by its own job token:
+#   config/init       copy of config.env (settings, no secrets)    admin only
+#   config/backup     rclone.conf (Drive token + crypt passwords)  token "backup"
+#   config/alerts     Discord webhook                              token "alerts"
+#   config/vpn        VPN CA private key                           token "vpn"
+#   config/certbot    OVH API keys for DNS-01                      token "certbot"
+#   config/bitwarden  Bitwarden SM access token (BWS_KEEP_TOKEN)   token "bitwarden"
+# Job tokens: root-only files in /etc/vps-setup/tokens, policy limited to their path, usable only
+# from this server (bound to 127.0.0.1), periodic (expire after 32 days without renewal).
+# Fetched secrets live in memory, or in RAM under /run/vps-setup when a tool needs a file.
+OB_MOUNT=vps-setup-skill
+OB_TOKENS=/etc/vps-setup/tokens
+OB_RUN=/run/vps-setup
+OB_SETUP_TOKEN="$OB_RUN/setup-token"   # short-lived admin token made by 71-openbao-init.sh (2 h)
+
+# ob <token-file|-> bao-args...: run bao inside the container with that token (by env name only).
+ob() {
+  local tf="$1"; shift
+  (
+    export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN
+    if [[ "$tf" == - ]]; then BAO_TOKEN="${BAO_TOKEN:-}"; else BAO_TOKEN="$(<"$tf")"; fi
+    exec docker exec -i -e BAO_TOKEN -e BAO_ADDR openbao bao "$@"
+  )
+}
+# ob_get <consumer> <field>: print a field of config/<consumer> using that consumer's job token.
+ob_get() { ob "$OB_TOKENS/$1" kv get -mount="$OB_MOUNT" -field="$2" "config/$1"; }
+
+# ob_admin: make sure BAO_TOKEN holds an admin token for setup writes (setup token or prompt).
+ob_admin() {
+  [[ -n "${BAO_TOKEN:-}" ]] && return 0
+  if [[ -s "$OB_SETUP_TOKEN" ]]; then BAO_TOKEN="$(<"$OB_SETUP_TOKEN")"
+    ob - token lookup >/dev/null 2>&1 || BAO_TOKEN=""
+  fi
+  [[ -n "$BAO_TOKEN" ]] || { read -rsp "OpenBao admin token (hidden): " BAO_TOKEN; echo; }
+  export BAO_TOKEN
+  ob - token lookup >/dev/null 2>&1 || die "That OpenBao token does not work."
+}
+
+# ob_put <consumer> < JSON object: write config/<consumer> (admin). Values travel on stdin only.
+ob_put() {
+  ob_admin
+  ob - secrets list -format=json | jq -e --arg m "$OB_MOUNT/" 'has($m)' >/dev/null \
+    || ob - secrets enable -path="$OB_MOUNT" -version=2 kv >/dev/null
+  ob - kv put -mount="$OB_MOUNT" "config/$1" - >/dev/null || die "Could not write $OB_MOUNT/config/$1"
+}
+
+# ob_job_token <consumer> [extra policy HCL]: policy + periodic token for one job (created once).
+ob_job_token() {
+  local c="$1" extra="${2:-}"
+  ob_admin
+  ob - policy write "job-$c" - >/dev/null <<HCL
+path "$OB_MOUNT/data/config/$c" { capabilities = ["read"] }
+path "auth/token/renew-self"      { capabilities = ["update"] }
+$extra
+HCL
+  # Token role: orphan, periodic (dies after 32 days without renewal), usable only from 127.0.0.1,
+  # i.e. from inside the OpenBao container on this server, where every job runs its bao calls.
+  ob - write auth/token/roles/vps-jobs allowed_policies_glob="job-*" orphan=true renewable=true \
+    token_period=768h token_bound_cidrs=127.0.0.1/32 >/dev/null
+  install -d -m 700 "$OB_TOKENS"
+  if [[ ! -s "$OB_TOKENS/$c" ]] || ! ob "$OB_TOKENS/$c" token lookup >/dev/null 2>&1; then
+    local t
+    t="$(ob - token create -role=vps-jobs -policy="job-$c" -display-name="job-$c" -field=token)" \
+      || die "Could not create the OpenBao token for job $c."
+    ( umask 077; printf '%s\n' "$t" > "$OB_TOKENS/$c" ); unset t
+    ok "OpenBao token for job '$c' in $OB_TOKENS/$c (reads only $OB_MOUNT/config/$c)"
+  fi
+}
+
+# Keep a job token alive; called by every job run.
+ob_renew() { ob "$OB_TOKENS/$1" token renew >/dev/null 2>&1 || true; }
+
+# Files named <something>.<pid> in $OB_RUN (RAM) hold secrets fetched for one run.
+ob_cleanup() { rm -f "$OB_RUN"/*."$$" 2>/dev/null || true; }
+trap ob_cleanup EXIT   # scripts with their own EXIT trap call ob_cleanup themselves
+
 # --- Bitwarden Secrets Manager (optional) ------------------------------------------------------
 # Secrets generated on this server are pushed to one Bitwarden SM project with the bws CLI.
 # The machine-account access token is typed at a hidden prompt and kept only in RAM
-# (/run/ovh-vps-setup, gone at reboot) unless BWS_KEEP_TOKEN=yes keeps it in /etc/bws/token (0600).
+# (/run/ovh-vps-setup, gone at reboot); BWS_KEEP_TOKEN=yes also keeps it in OpenBao for timer jobs.
 BWS_RUN_TOKEN=/run/ovh-vps-setup/bws-token
-BWS_KEPT_TOKEN=/etc/bws/token
+BWS_KEPT_TOKEN=/etc/bws/token   # earlier versions kept it here; removed by 71-openbao-init.sh
 BWS_PROJECT_CACHE=/run/ovh-vps-setup/bws-project-id   # resolved project UUID, not a secret
 
 bws_enabled() { [[ "${BWS_ENABLED:-no}" == yes ]]; }
 
+# The token is in RAM ($BWS_RUN_TOKEN). With BWS_KEEP_TOKEN=yes it is also kept in OpenBao
+# (config/bitwarden) and fetched back into RAM when a job needs it.
 bws_token_file() {
-  local f
-  for f in "$BWS_KEPT_TOKEN" "$BWS_RUN_TOKEN"; do [[ -s "$f" ]] && { echo "$f"; return 0; }; done
+  [[ -s "$BWS_RUN_TOKEN" ]] && { echo "$BWS_RUN_TOKEN"; return 0; }
+  local f="$OB_RUN/bws-token.$$"   # fetched for this run only; removed by ob_cleanup on exit
+  [[ -s "$f" ]] && { echo "$f"; return 0; }
+  if [[ -s "$OB_TOKENS/bitwarden" ]]; then
+    local t; t="$(ob_get bitwarden access_token 2>/dev/null)" || return 1
+    [[ -n "$t" ]] || return 1
+    install -d -m 700 "$OB_RUN"
+    ( umask 077; printf '%s' "$t" > "$f" ); unset t
+    ob_renew bitwarden
+    echo "$f"; return 0
+  fi
   return 1
 }
 

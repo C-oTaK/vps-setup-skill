@@ -28,11 +28,7 @@ install -d -m 700 /root/.config/bws
 
 bws_login
 if [[ "${BWS_KEEP_TOKEN:-no}" == yes ]]; then
-  if [[ ! -s "$BWS_KEPT_TOKEN" ]]; then
-    install -d -m 700 "$(dirname "$BWS_KEPT_TOKEN")"
-    install -m 600 "$BWS_RUN_TOKEN" "$BWS_KEPT_TOKEN"
-  fi
-  ok "Token kept in $BWS_KEPT_TOKEN (root only)."
+  ok "Token in RAM for now; 71-openbao-init.sh moves it into OpenBao (config/bitwarden) for timer jobs."
 else
   ok "Token kept in RAM only ($BWS_RUN_TOKEN) until reboot or bws-forget."
 fi
@@ -41,6 +37,7 @@ write_file /usr/local/sbin/bws-forget 0750 <<'CONF' || (( $? == 1 ))
 # Remove the Bitwarden SM access token from this server. Revoke it in Bitwarden too.
 rm -f /run/ovh-vps-setup/bws-token /run/ovh-vps-setup/bws-project-id /etc/bws/token
 rm -rf /root/.config/bws/state
-echo "Bitwarden SM token removed from this server. Revoke it in Bitwarden: Machine accounts > Access tokens."
+echo "Bitwarden SM token removed from RAM. If you kept it in OpenBao: bao kv metadata delete -mount=vps-setup-skill config/bitwarden"
+echo "Then revoke it in Bitwarden: Machine accounts > Access tokens."
 CONF
 ok "Bitwarden SM ready: secrets go to project $BWS_PROJECT_ID as '$(bws_key '<name>')'."
