@@ -29,7 +29,7 @@ in its own Docker Compose stack and gets its secrets from OpenBao.
 Layout of the skill:
 
 ```
-config.env.example      copy to config.env and fill in
+config.env.example      copy to config.env for the first run (imported into OpenBao, then deleted)
 scripts/install.sh      runs all steps in order
 scripts/00..90-*.sh     one step each, idempotent, can be re-run
 scripts/openbao-backup.sh, bao-unseal.sh   installed onto the server
@@ -67,7 +67,7 @@ Done by the person in the Bitwarden web app; never ask them to paste the token i
    `BWS_SERVER_URL="https://vault.bitwarden.eu"` if their account is on the EU cloud
    (they log in at vault.bitwarden.eu).
 6. `BWS_KEEP_TOKEN`: `no` (default) keeps the token in RAM only until reboot or `bws-forget`;
-   `yes` keeps it in `/etc/bws/token` (root, 0600) for later re-runs.
+   `yes` also stores it in OpenBao (`vps-setup-skill/config/bitwarden`) so timer jobs can save renewals.
 
 Secrets stored, as `<SERVER_HOSTNAME>/<name>` in that project:
 
@@ -77,6 +77,7 @@ Secrets stored, as `<SERVER_HOSTNAME>/<name>` in that project:
 | `openbao-seal-key` (base64, auto-unseal only) | `70-openbao.sh`, when the key is created |
 | `openbao-recovery-keys` or `openbao-unseal-keys`, `openbao-root-token` | `71-openbao-init.sh`, at init |
 | `rclone-conf` (Drive token + crypt passwords) | `80-backup.sh`, re-run after `rclone config` |
+| `discord-webhook` | `85-notify.sh` |
 | `vpn-ca` (CA cert + key), `vpn-tls-crypt-key`, `vpn-server-cert`, `vpn-openbao-tls` | `72-vpn.sh` when the CA is created; the two server certs again at each renewal |
 | `vpn-client-<name>.ovpn` (one per device; deleted on revoke) | `vpn-client add` / `renew` / `revoke` |
 | `ovh-dns-api` (certbot-dns-ovh keys) | `73-openbao-domain.sh` |
@@ -128,7 +129,8 @@ one is running.
 ```bash
 cd /opt/vps-setup-skill && git fetch --tags
 git checkout v1.1.0                                   # the new tag
-diff ovh-vps-setup/config.env.example ovh-vps-setup/config.env   # new settings to copy over
+vps-config export > /root/config.env && diff ovh-vps-setup/config.env.example /root/config.env
+# new settings? edit /root/config.env, then: vps-config import /root/config.env && shred -u /root/config.env
 ```
 and re-run the steps that changed; every step is idempotent. To roll back, check out the previous tag.
 
@@ -162,12 +164,14 @@ accepts that it opens every repo of the account. Test: `sudo -iu claude ssh -T g
 ### 4. Google Drive backup (rclone crypt)
 Snapshots are a few KB to a few MB, so Drive's free 15 GB is plenty. On a headless server:
 1. On the laptop (rclone installed): `rclone authorize "drive"` and copy the token it prints.
-2. On the VPS: `rclone config --config /etc/openbao-backup/rclone.conf`
+2. On the VPS, write the config in RAM: `install -d -m 700 /run/vps-setup && rclone config --config /run/vps-setup/rclone.conf`
    - new remote `gdrive`, type `drive`, scope `drive.file`, answer **No** to auto config, paste the token.
    - new remote `gdrive-crypt`, type `crypt`, remote `gdrive:vps-backups`, generate strong passwords.
-     **Store both crypt passwords in the password manager** or the offsite copy is unreadable.
-3. `systemctl start openbao-backup && journalctl -u openbao-backup -n 20`
-4. `rclone --config /etc/openbao-backup/rclone.conf ls gdrive-crypt:openbao`
+     **Store both crypt passwords in the password manager** (or Bitwarden SM, automatic when
+     enabled) or the offsite copy is unreadable.
+3. Re-run `80-backup.sh`: it moves that file into OpenBao (`vps-setup-skill/config/backup`) and
+   shreds it. Each backup run fetches it into RAM and writes back rclone's refreshed Drive token.
+4. `systemctl start openbao-backup && journalctl -u openbao-backup -n 20`
 
 What is needed to restore: a snapshot + the seal key (auto-unseal) or 3 unseal keys (manual), from
 the password manager, + the crypt passwords if it comes from Drive. The seal key is never part of
@@ -273,8 +277,9 @@ VPN**: the name points to the VPN address and no port is opened on the internet.
    ```
    That lets certbot add and remove its temporary TXT record in this one zone and nothing else in
    the OVH account. The person types the application key, application secret and consumer key at
-   the hidden prompts of `73-openbao-domain.sh`; never in the chat. They are kept in
-   `/etc/letsencrypt/ovh.ini` (root, 0600) and saved to Bitwarden SM when enabled.
+   the hidden prompts of `73-openbao-domain.sh`; never in the chat. They are kept in OpenBao
+   (`vps-setup-skill/config/certbot`) and Bitwarden SM when enabled; certbot gets them in RAM
+   (`/run/vps-setup/ovh.ini`) only during a renewal, through its pre/post hooks.
 3. `config.env`: `OPENBAO_DOMAIN="bao.example.com"` (optional `LE_EMAIL` for expiry mails), then
    run `73-openbao-domain.sh`. It gets the certificate, installs it for stunnel and checks a renewal
    dry run. `certbot.timer` renews it; its deploy hook restarts stunnel.
@@ -285,6 +290,50 @@ needed). The VPN itself keeps using its private CA.
 Privacy: every Let's Encrypt certificate is published in public Certificate Transparency logs, so
 the name `bao.example.com` becomes public. It only points to a private address, so that reveals the
 name, not a way in. Pick a name that says nothing you mind.
+
+### 9. Settings and secrets live in OpenBao (no secrets in files)
+`config.env` is only the first-run bootstrap. `71-openbao-init.sh` imports it into OpenBao, and from
+then on every script and timer job reads what it needs from OpenBao at run time. After the install,
+`install.sh` offers to delete `config.env` (`vps-config forget-file` verifies the import first).
+
+| OpenBao path (KV v2 mount `vps-setup-skill`) | Holds | Read by (job token in `/etc/vps-setup/tokens/`) |
+|---|---|---|
+| `config/init` | settings from `config.env` (no secrets) | every script re-run (`init`) |
+| `config/backup` | rclone.conf: Drive token + crypt passwords | `openbao-backup` (`backup`, also writes back the refreshed Drive token) |
+| `config/alerts` | Discord webhook | `vps-notify` (`alerts`) |
+| `config/vpn` | VPN CA private key | `vpn-client` (`vpn`) |
+| `config/certbot` | OVH API keys | certbot pre-hook (`certbot`) |
+| `config/bitwarden` | Bitwarden SM token (only with `BWS_KEEP_TOKEN=yes`) | jobs that save renewals (`bitwarden`) |
+
+Each job token reads only its own path, works only from this server (bound to 127.0.0.1, where the
+OpenBao container runs every `bao` call), and expires after 32 days without use (each run renews it).
+Fetched secrets stay in memory, or in RAM under `/run/vps-setup` when a tool needs a file, and are
+removed when the job ends. `vps-config show | export | import <file>` manages the settings.
+
+What still lives on disk, by necessity, all root-only:
+- the OpenBao auto-unseal key (OpenBao cannot unseal itself from its own contents; manual unseal
+  is the alternative, at the cost of nothing working after a reboot until someone unseals);
+- the job tokens above (the "secret zero" every vault needs, kept as narrow as possible);
+- private keys of running services: OpenVPN server and tls-crypt keys, OpenBao TLS key, SSH host
+  keys, `claude`'s GitHub key (the programs read them from disk at start);
+- with `NOTIFY_FALLBACK=yes` (default), a copy of the Discord webhook, used only when OpenBao is down
+  or sealed so that this alert still goes out.
+
+Honest limit: with auto-unseal, root on this server can reach everything anyway. The gain is that
+secrets are no longer loose files that leak through copies, backups or mistakes, and each job sees
+only its own secret.
+
+### 10. Discord alerts (optional, `NOTIFY_ENABLED=yes`)
+Discord: channel > Edit Channel > Integrations > Webhooks > New Webhook > Copy URL. Put it in
+`DISCORD_WEBHOOK_URL` for the first run (or type it at the hidden prompt of `85-notify.sh`); it goes
+to OpenBao (`config/alerts`) and Bitwarden SM, and `config.env` no longer needs it.
+- **Errors** (red), sent at once: a failed backup, VPN maintenance or certificate renewal job (with
+  its last log lines); in the daily check, OpenBao sealed or down, no backup for 2 days, disk 90%
+  full, failed services.
+- **Warnings** (orange), daily check: every failing line of `90-audit.sh` (certificates expiring,
+  config drift...), disk 80% full.
+- `NOTIFY_LEVEL=error` sends errors only; `NOTIFY_TIME` sets the daily check (default 08:00).
+- Test: `vps-notify info "hello"`; run the check now: `vps-health`.
 
 ## Security notes to tell the person
 - `claude` needs no sudo: cloning into its home and `docker compose` (docker group) cover the work.
@@ -300,8 +349,8 @@ name, not a way in. Pick a name that says nothing you mind.
 - OpenVPN adds one internet-facing service (`VPN_PORT`). tls-crypt makes it silent to anyone
   without a valid profile, and unattended security upgrades keep the package patched. The VPN only
   replaces the SSH tunnel: OpenBao still needs a token. A device profile is a key: revoke it as
-  soon as a device is lost. The CA key has no passphrase so the revocation list can renew itself;
-  it is readable by root only, like the OpenBao seal key.
+  soon as a device is lost. The CA key has no passphrase so renewals run unattended; it is kept in
+  OpenBao and only in RAM while `vpn-client` signs.
 - After `71-openbao-init.sh`, create a personal auth method (userpass) and revoke the root token.
 - Bitwarden SM: the access token is never on a command line, in a file in the repo, or in
   `config.env`. Scope the machine account to the one project and give the token an expiry. `bws`
@@ -318,4 +367,17 @@ name, not a way in. Pick a name that says nothing you mind.
 - OpenBao unhealthy: `docker logs openbao`, `bao status` (sealed with auto-unseal = check the key
   file mount and `/opt/openbao/config/openbao.hcl`; manual = run `bao-unseal`).
 - Backup failed: `journalctl -u openbao-backup`; it skips when sealed.
-- Agnoster shows broken symbols: install a Powerline / Nerd Font in the laptop terminal.
+- Agnoster shows `?` or boxes instead of arrows and icons: the font is missing **on the computer you
+  connect from** (the server only sends the characters). Install MesloLGS NF, the four files
+  [Regular](https://github.com/romkatv/powerlevel10k-media/raw/master/MesloLGS%20NF%20Regular.ttf),
+  [Bold](https://github.com/romkatv/powerlevel10k-media/raw/master/MesloLGS%20NF%20Bold.ttf),
+  [Italic](https://github.com/romkatv/powerlevel10k-media/raw/master/MesloLGS%20NF%20Italic.ttf),
+  [Bold Italic](https://github.com/romkatv/powerlevel10k-media/raw/master/MesloLGS%20NF%20Bold%20Italic.ttf)
+  (double-click > Install), then pick **MesloLGS NF** as the terminal font:
+  - Windows Terminal: Settings > your profile > Appearance > Font face.
+  - macOS iTerm2: Settings > Profiles > Text > Font. macOS Terminal: Settings > Profiles > Text > Change.
+  - Linux (GNOME Terminal): Preferences > your profile > Custom font.
+  - VS Code terminal: setting `terminal.integrated.fontFamily` = `MesloLGS NF`.
+  Reopen the terminal and reconnect.
+- An alert job cannot read OpenBao: `vps-health` / `90-audit.sh` "Job tokens valid". A token that
+  expired (32 days without a run) is re-created by re-running the step that made it.
