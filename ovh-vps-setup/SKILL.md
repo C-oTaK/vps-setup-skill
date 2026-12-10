@@ -23,6 +23,7 @@ in its own Docker Compose stack and gets its secrets from OpenBao.
 | Python | Miniforge (conda-forge only) for `claude`, `dev` env with latest Python |
 | Secrets | OpenBao in Docker, raft storage, auto-unseal (static key) or manual, `127.0.0.1:8200` + internal `secrets` network, KV v2, file audit log |
 | Backup | daily raft snapshot (systemd timer), 14 days local, encrypted copy on Google Drive via rclone crypt |
+| Secret escrow (optional) | secrets generated on the server go straight to a Bitwarden Secrets Manager project via `bws`, never printed |
 
 Layout of the skill:
 
@@ -48,6 +49,32 @@ step before running it and read its output before the next one.
 - Choose `SSH_PORT` (high, unused, not 2222). With OVH's Edge Network Firewall (control panel >
   Network), allow 22 and `SSH_PORT` during setup, then only `SSH_PORT` (and 80/443 later).
 - Choose `OPENBAO_AUTO_UNSEAL` now. Changing it after init needs a seal migration.
+- Ask whether they want **Bitwarden Secrets Manager** to receive the generated secrets (recommended
+  if they use Bitwarden). If yes, walk them through the setup below before step 1.
+
+#### Bitwarden Secrets Manager setup (optional, `BWS_ENABLED=yes`)
+Done by the person in the Bitwarden web app; never ask them to paste the token into the chat.
+1. Organization > **Secrets Manager** (the free plan is enough). Create a project, e.g. `vps`.
+2. **Machine accounts** > New: e.g. `vps-claude`. In its **Projects** tab give it **Can read, write**
+   on the `vps` project only, and nothing else.
+3. Its **Access tokens** tab > Create access token, with an expiry (e.g. 30 days). Copy it to their
+   password manager for now; the scripts ask for it at a hidden prompt.
+4. Put the project's **ID** (a UUID shown in the project's settings) in `BWS_PROJECT_ID`, and
+   `BWS_SERVER_URL="https://vault.bitwarden.eu"` if their account is on the EU cloud.
+5. `BWS_KEEP_TOKEN`: `no` (default) keeps the token in RAM only until reboot or `bws-forget`;
+   `yes` keeps it in `/etc/bws/token` (root, 0600) for later re-runs.
+
+Secrets stored, as `<SERVER_HOSTNAME>/<name>` in that project:
+
+| Secret | Written by |
+|---|---|
+| `github-ssh-key` (claude's private GitHub key) | `20-users.sh`, when the key is created |
+| `openbao-seal-key` (base64, auto-unseal only) | `70-openbao.sh`, when the key is created |
+| `openbao-recovery-keys` or `openbao-unseal-keys`, `openbao-root-token` | `71-openbao-init.sh`, at init |
+| `rclone-conf` (Drive token + crypt passwords) | `80-backup.sh`, re-run after `rclone config` |
+
+When setup is done: run `bws-forget` on the server and revoke the access token in Bitwarden
+(machine account > Access tokens), unless they chose to keep it.
 
 ### 1. Copy the skill and configure
 ```bash
@@ -64,13 +91,14 @@ Either `./scripts/install.sh` as root (`sudo -i` from the `ubuntu` login), or on
 | Step | Notes |
 |---|---|
 | `10-base.sh` | updates, packages, swap, auto-updates, sysctl |
+| `15-bws.sh` | only with `BWS_ENABLED=yes`: installs a pinned, checksum-verified `bws`, asks for the access token (hidden) and checks it can reach the project |
 | `20-users.sh` | key for root, creates claude, oh-my-zsh for both, prints the claude GitHub public key |
 | `30-ssh.sh` | **lockout risk.** Phase 1 listens on 22 and `SSH_PORT`. The person must log in from a second terminal with `ssh -p <port> root@<ip>` and `ssh -p <port> claude@<ip>` before typing yes; phase 2 then closes 22. Keep the first session open until a fresh login works. |
 | `40-firewall.sh` | UFW + fail2ban |
 | `50-docker.sh` | Docker + hardened daemon + `secrets` network |
 | `60-python.sh` | Miniforge for claude |
-| `70-openbao.sh` | starts OpenBao. With auto-unseal it creates the seal key once and prints it in base64: the person saves it in their password manager (needed for any restore). |
-| `71-openbao-init.sh` | interactive: shows 5 keys (recovery keys with auto-unseal, unseal keys otherwise) + root token **once**. The person stores them in a password manager. Never write them to disk, a chat, or a file. |
+| `70-openbao.sh` | starts OpenBao. With auto-unseal it creates the seal key once and prints it in base64 (or stores it in Bitwarden SM): the person saves it in their password manager (needed for any restore). |
+| `71-openbao-init.sh` | interactive: shows 5 keys (recovery keys with auto-unseal, unseal keys otherwise) + root token **once**, or with Bitwarden SM stores them there without showing them (if storing fails it falls back to showing them). The person stores them in a password manager. Never write them to disk, a chat, or a file. |
 | `80-backup.sh` | backup timer; then configure Google Drive (below) |
 | `90-audit.sh` | read-only checks; every line should pass |
 
@@ -128,6 +156,12 @@ Rules for every project:
 - OpenBao listens without TLS because it is reachable only from the host and an internal network.
   Use `ssh -p <port> -L 8200:127.0.0.1:8200 root@<ip>` to open the UI at http://localhost:8200.
 - After `71-openbao-init.sh`, create a personal auth method (userpass) and revoke the root token.
+- Bitwarden SM: the access token is never on a command line, in a file in the repo, or in
+  `config.env`. Scope the machine account to the one project and give the token an expiry. `bws`
+  only accepts a secret's value as an argument, so while each store call runs (about a second)
+  the value is visible in the process list to local users. The only other account, `claude`, is
+  already root-equivalent through the docker group, so this adds no new exposure; do not add other
+  users while the token is on the server.
 
 ## Troubleshooting
 - Locked out of SSH: OVH control panel > VPS > KVM console (root has no password by default: use
