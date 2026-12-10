@@ -12,9 +12,9 @@ in its own Docker Compose stack and gets its secrets from OpenBao.
 
 | Layer | Choice |
 |---|---|
-| Users | `root` (you, key-only SSH) and `claude` (no sudo, docker group). OVH's `ubuntu` user is locked. |
+| Users | your login `ADMIN_USER` (key-only SSH, sudo with a password), `root` (no SSH login by default) and `claude` (no sudo, docker group). OVH's `ubuntu` user is locked. |
 | Shell | zsh + oh-my-zsh, agnoster theme, plugins git/docker/z |
-| SSH | custom port (two-phase switch), key-only, root `prohibit-password`, `AllowUsers root claude`, MaxAuthTries 3, modern KEX/ciphers, local port-forward only |
+| SSH | custom port (two-phase switch), key-only, root refused (`ROOT_SSH_LOGIN=no`), `AllowUsers <you> claude`, MaxAuthTries 3, modern KEX/ciphers, local port-forward only |
 | Firewall | UFW deny-in, SSH rate limited, 80/443 only when `OPEN_WEB_PORTS=yes` |
 | Intrusion | fail2ban on the systemd journal: `sshd` (aggressive) + `recidive` (1 week), ban via UFW |
 | Updates | unattended security upgrades, no auto-reboot |
@@ -142,8 +142,8 @@ Either `./scripts/install.sh` as root (already `sudo -i` from step 1), or one at
 |---|---|
 | `10-base.sh` | updates, packages, hostname (`SERVER_HOSTNAME`, kept across reboots; empty keeps OVH's `vps-xxxxxxxx`), swap, auto-updates, sysctl |
 | `15-bws.sh` | only with `BWS_ENABLED=yes`: installs a pinned, checksum-verified `bws`, asks for the access token (hidden) and checks it can reach the project |
-| `20-users.sh` | key for root, creates claude, oh-my-zsh for both, prints the claude GitHub public key |
-| `30-ssh.sh` | **lockout risk.** Phase 1 listens on 22 and `SSH_PORT`. The person must log in from a second terminal with `ssh -p <port> root@<ip>` and `ssh -p <port> claude@<ip>` before typing yes; phase 2 then closes 22. Keep the first session open until a fresh login works. |
+| `20-users.sh` | creates your login (`ADMIN_USER`) with sudo and asks for its sudo password (hidden; save it in the password manager), creates claude, key for root, oh-my-zsh for all three, prints the claude GitHub public key |
+| `30-ssh.sh` | **lockout risk.** Phase 1 listens on 22 and `SSH_PORT`, root still allowed. The person must log in from a second terminal with `ssh -p <port> <ADMIN_USER>@<ip>` (and run `sudo -v` there) and `ssh -p <port> claude@<ip>` before typing yes; phase 2 then closes 22 and refuses root logins (`ROOT_SSH_LOGIN=no`). Keep the first session open until a fresh login works. |
 | `40-firewall.sh` | UFW + fail2ban |
 | `50-docker.sh` | Docker + hardened daemon + `secrets` network |
 | `60-python.sh` | Miniforge for claude |
@@ -154,8 +154,9 @@ Either `./scripts/install.sh` as root (already `sudo -i` from step 1), or one at
 | `80-backup.sh` | backup timer; then configure Google Drive (below) |
 | `90-audit.sh` | read-only checks; every line should pass |
 
-After step 30, log in as `root` on `SSH_PORT`. Then remove OVH's default user:
-`deluser --remove-home ubuntu`. Laptop `~/.ssh/config`: `Host vps`, `HostName <ip>`, `Port <port>`, `User root`.
+After step 30, log in as `ADMIN_USER` on `SSH_PORT` and become root with `sudo -i` (all scripts and
+helpers below run as root). Then remove OVH's default user: `deluser --remove-home ubuntu`.
+Laptop `~/.ssh/config`: `Host vps`, `HostName <ip>`, `Port <port>`, `User <ADMIN_USER>`.
 
 ### 3. GitHub access for claude
 `20-users.sh` prints `~claude/.ssh/id_ed25519_github.pub`. Recommend adding it as a **deploy key**
@@ -232,9 +233,9 @@ If OVH's Edge Network Firewall is on, allow `VPN_PROTO`/`VPN_PORT` there too.
 
 Devices: one profile per device, so a lost device can be cut off alone.
 ```bash
-vpn-client add laptop        # writes /root/vpn-clients/laptop.ovpn (holds that device's key)
-scp -P <SSH_PORT> root@<ip>:/root/vpn-clients/laptop.ovpn .     # from the laptop
-shred -u /root/vpn-clients/laptop.ovpn                          # then on the server
+vpn-client add laptop        # writes ~<ADMIN_USER>/vpn-clients/laptop.ovpn (holds that device's key)
+scp -P <SSH_PORT> <ADMIN_USER>@<ip>:vpn-clients/laptop.ovpn .   # from the laptop
+shred -u ~<ADMIN_USER>/vpn-clients/laptop.ovpn                  # then on the server
 vpn-client list
 vpn-client renew laptop      # certificate close to expiry: new profile, old one revoked
 vpn-client revoke laptop     # lost or retired device
@@ -245,13 +246,13 @@ encrypted disk), or keep it in Bitwarden SM, where `vpn-client` saves it when en
 
 Using OpenBao through the tunnel, from the laptop:
 ```bash
-scp -P <SSH_PORT> root@<ip>:/etc/openvpn/server/ca.crt ~/.config/vps-vpn-ca.crt
+scp -P <SSH_PORT> <ADMIN_USER>@<ip>:/etc/openvpn/server/ca.crt ~/.config/vps-vpn-ca.crt
 export BAO_ADDR=https://10.8.0.1:8443 BAO_CACERT=~/.config/vps-vpn-ca.crt
 bao login
 ```
 For the web UI at `https://10.8.0.1:8443/ui`, import that `ca.crt` as a trusted authority in the
 browser (or accept the warning after checking the fingerprint). SSH also works through the tunnel:
-`ssh -p <SSH_PORT> root@10.8.0.1`.
+`ssh -p <SSH_PORT> <ADMIN_USER>@10.8.0.1`.
 
 Turning it off: `VPN_ENABLED=no` stops nothing by itself; run
 `systemctl disable --now openvpn-server@server stunnel@openbao vpn-maintain.timer`,
@@ -353,7 +354,7 @@ needs them. Without `DISCORD_INFO_WEBHOOK_URL`, successes are not sent.
 - Docker ignores UFW for published ports. The `"ip": "127.0.0.1"` default plus the audit check is what
   keeps containers private; `0.0.0.0:` publishes are flagged.
 - OpenBao listens without TLS because it is reachable only from the host and an internal network.
-  Use `ssh -p <port> -L 8200:127.0.0.1:8200 root@<ip>` to open the UI at http://localhost:8200,
+  Use `ssh -p <port> -L 8200:127.0.0.1:8200 <ADMIN_USER>@<ip>` to open the UI at http://localhost:8200,
   or, with the VPN on, `https://10.8.0.1:8443` (TLS by stunnel, certificate from the VPN CA).
 - OpenVPN adds one internet-facing service (`VPN_PORT`). tls-crypt makes it silent to anyone
   without a valid profile, and unattended security upgrades keep the package patched. The VPN only

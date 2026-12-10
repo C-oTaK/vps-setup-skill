@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# root (you, key-only) and claude (no sudo, docker group added in 50-docker.sh).
-# zsh + oh-my-zsh + agnoster for both. GitHub SSH key for claude.
+# Your login (ADMIN_USER: sudo with a password; or root when empty), root, and claude (no sudo,
+# docker group added in 50-docker.sh). zsh + oh-my-zsh + agnoster for each. GitHub SSH key for claude.
 source "$(dirname "$0")/lib.sh"; require_root; load_config
 
 GITHUB_ED25519_FP="SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"  # published by GitHub
@@ -12,9 +12,26 @@ add_key() { # home owner
   chown "$2:$2" "$ak"; chmod 600 "$ak"
 }
 
-# root: your login. Key-only (sshd enforces prohibit-password in 30-ssh.sh).
+# root: key-only when ROOT_SSH_LOGIN=yes; with ADMIN_USER and ROOT_SSH_LOGIN=no, 30-ssh.sh refuses
+# root logins and the key only serves until then.
 add_key /root root
 chsh -s /usr/bin/zsh root
+
+# Your own login, with sudo. sudo asks for this account's password (never passwordless): you set
+# it at a hidden prompt the first time. SSH itself stays key-only.
+if [[ -n "$ADMIN_USER" ]]; then
+  if ! id "$ADMIN_USER" &>/dev/null; then
+    adduser --disabled-password --gecos "" --shell /usr/bin/zsh "$ADMIN_USER"; ok "created $ADMIN_USER"
+  fi
+  chsh -s /usr/bin/zsh "$ADMIN_USER"
+  add_key "/home/$ADMIN_USER" "$ADMIN_USER"
+  chmod 750 "/home/$ADMIN_USER"
+  usermod -aG sudo "$ADMIN_USER"
+  if [[ "$(passwd -S "$ADMIN_USER" | awk '{print $2}')" != P ]]; then
+    info "Choose the sudo password for $ADMIN_USER (save it in your password manager)."
+    until passwd "$ADMIN_USER"; do warn "Try again."; done
+  fi
+fi
 
 # claude: no password, no sudo.
 if ! id "$CLAUDE_USER" &>/dev/null; then
@@ -26,7 +43,7 @@ chmod 750 "/home/$CLAUDE_USER"
 gpasswd -d "$CLAUDE_USER" sudo &>/dev/null || true
 rm -f "/etc/sudoers.d/$CLAUDE_USER"
 
-# OVH's default 'ubuntu' user: remove its passwordless sudo and lock it. Delete it once root
+# OVH's default 'ubuntu' user: remove its passwordless sudo and lock it. Delete it once your
 # login works:  deluser --remove-home ubuntu
 rm -f /etc/sudoers.d/90-cloud-init-users
 id ubuntu &>/dev/null && usermod -L ubuntu
@@ -43,6 +60,7 @@ install_omz() { # user home
   chown "$u:$u" "$rc"
 }
 install_omz root /root
+[[ -z "$ADMIN_USER" ]] || install_omz "$ADMIN_USER" "/home/$ADMIN_USER"
 install_omz "$CLAUDE_USER" "/home/$CLAUDE_USER"
 
 # GitHub key for claude
