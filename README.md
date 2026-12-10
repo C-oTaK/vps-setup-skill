@@ -3,7 +3,8 @@
 A Claude skill, `ovh-vps-setup`, that turns a fresh OVH Ubuntu LTS VPS into a hardened host for
 Claude projects: key-only SSH on a custom port, UFW + fail2ban, unattended security updates,
 Docker bound to localhost, Miniforge Python, and OpenBao for secrets with encrypted offsite backups.
-Generated secrets can optionally go straight to Bitwarden Secrets Manager.
+Optional: generated secrets go straight to Bitwarden Secrets Manager, and OpenBao can be reached
+privately over Tailscale.
 
 See [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md) for what it builds and how to run it.
 
