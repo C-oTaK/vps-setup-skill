@@ -9,7 +9,29 @@ apt_install ca-certificates curl wget gnupg git zsh tmux htop jq unzip rsync ope
   ufw fail2ban python3-systemd unattended-upgrades apt-listchanges needrestart \
   rclone acl lsof
 
-hostnamectl set-hostname "$SERVER_HOSTNAME"
+# Hostname. OVH names a new VPS vps-xxxxxxxx.vps.ovh.net; SERVER_HOSTNAME replaces it, empty keeps it.
+if [[ "$HOSTNAME_FROM_CONFIG" == yes ]]; then
+  short="${SERVER_HOSTNAME%%.*}"
+  if [[ "$(hostnamectl --static 2>/dev/null || hostname)" != "$SERVER_HOSTNAME" ]]; then
+    info "Hostname: $(hostname) -> $SERVER_HOSTNAME"
+    hostnamectl set-hostname "$SERVER_HOSTNAME"
+  fi
+  # sudo and some tools resolve the hostname locally: point 127.0.1.1 at it (Debian convention).
+  names="$SERVER_HOSTNAME"; [[ "$short" == "$SERVER_HOSTNAME" ]] || names="$SERVER_HOSTNAME $short"
+  if grep -qE '^127\.0\.1\.1[[:space:]]' /etc/hosts; then
+    sed -i -E "s/^127\.0\.1\.1[[:space:]].*/127.0.1.1 $names/" /etc/hosts
+  else
+    echo "127.0.1.1 $names" >> /etc/hosts
+  fi
+  # OVH images run cloud-init, which would put the old name and /etc/hosts back at the next boot.
+  if [[ -d /etc/cloud/cloud.cfg.d ]]; then
+    write_file /etc/cloud/cloud.cfg.d/99-vps-setup-hostname.cfg 0644 <<'CONF' || (( $? == 1 ))
+# vps-setup-skill: the hostname is set by 10-base.sh (SERVER_HOSTNAME), keep it across reboots.
+preserve_hostname: true
+manage_etc_hosts: false
+CONF
+  fi
+fi
 timedatectl set-timezone "$TIMEZONE"
 timedatectl set-ntp true
 

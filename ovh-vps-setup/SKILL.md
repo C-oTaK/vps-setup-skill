@@ -140,7 +140,7 @@ Either `./scripts/install.sh` as root (already `sudo -i` from step 1), or one at
 
 | Step | Notes |
 |---|---|
-| `10-base.sh` | updates, packages, swap, auto-updates, sysctl |
+| `10-base.sh` | updates, packages, hostname (`SERVER_HOSTNAME`, kept across reboots; empty keeps OVH's `vps-xxxxxxxx`), swap, auto-updates, sysctl |
 | `15-bws.sh` | only with `BWS_ENABLED=yes`: installs a pinned, checksum-verified `bws`, asks for the access token (hidden) and checks it can reach the project |
 | `20-users.sh` | key for root, creates claude, oh-my-zsh for both, prints the claude GitHub public key |
 | `30-ssh.sh` | **lockout risk.** Phase 1 listens on 22 and `SSH_PORT`. The person must log in from a second terminal with `ssh -p <port> root@<ip>` and `ssh -p <port> claude@<ip>` before typing yes; phase 2 then closes 22. Keep the first session open until a fresh login works. |

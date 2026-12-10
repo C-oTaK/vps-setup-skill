@@ -6,6 +6,8 @@ pass=0; fail=0
 chk() { if eval "$2" &>/dev/null; then ok "$1"; ((pass++)); else echo -e "${RED}[FAIL]${NC} $1"; ((fail++)); fi; }
 sshv() { sshd -T 2>/dev/null | grep -qi "^$1 $2$"; }
 
+[[ "$HOSTNAME_FROM_CONFIG" == no ]] || chk "Hostname is $SERVER_HOSTNAME (kept across reboots)" \
+    "[ \"$(hostnamectl --static 2>/dev/null || hostname)\" = \"$SERVER_HOSTNAME\" ] && { [ ! -d /etc/cloud/cloud.cfg.d ] || grep -qs '^preserve_hostname: true' /etc/cloud/cloud.cfg.d/99-vps-setup-hostname.cfg; }"
 chk "SSH: root key-only"             "sshv permitrootlogin without-password || sshv permitrootlogin prohibit-password"
 chk "SSH: passwords disabled"        "sshv passwordauthentication no"
 chk "SSH: AllowUsers set"            "sshd -T | grep -qi '^allowusers'"

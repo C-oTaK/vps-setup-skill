@@ -32,6 +32,16 @@ load_config() {
     # shellcheck disable=SC1090
     source "$cfg"
   fi
+  # Empty SERVER_HOSTNAME = keep the name OVH gave the server (vps-xxxxxxxx.vps.ovh.net); the short
+  # form still names Bitwarden secrets, the VPN CA and Discord titles.
+  if [[ -n "${SERVER_HOSTNAME:-}" ]]; then
+    HOSTNAME_FROM_CONFIG=yes
+    [[ ${#SERVER_HOSTNAME} -le 253 && "$SERVER_HOSTNAME" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$ ]] \
+      || die "SERVER_HOSTNAME must be lowercase letters, digits and hyphens (e.g. vps-claude or vps.example.com)."
+  else
+    HOSTNAME_FROM_CONFIG=no
+    SERVER_HOSTNAME="$(hostname -s)"
+  fi
   [[ "${ADMIN_SSH_PUBKEY:-}" =~ ^ssh-(ed25519|rsa)|^ecdsa- ]] || die "ADMIN_SSH_PUBKEY is not a public key."
   : "${CLAUDE_USER:?}" "${SSH_PORT:?}"
   [[ "$SSH_PORT" =~ ^[0-9]+$ ]] && (( SSH_PORT == 22 || (SSH_PORT >= 1024 && SSH_PORT <= 65535) )) \
