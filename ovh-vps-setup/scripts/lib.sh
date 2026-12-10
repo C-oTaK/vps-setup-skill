@@ -39,16 +39,18 @@ load_config() {
 }
 
 # Settings lines of a config.env (no comments, no blank lines, no secrets).
-CONFIG_SECRET_KEYS='DISCORD_WEBHOOK_URL'
+CONFIG_SECRET_KEYS='DISCORD_WEBHOOK_URL|DISCORD_INFO_WEBHOOK_URL'
 config_settings() { grep -vE '^\s*(#|$)' | grep -vE "^(${CONFIG_SECRET_KEYS})=" || true; }
 
 # config_import <file>: settings -> config/init, secrets -> their own paths. Needs an admin token.
 config_import() {
-  local f="$1" webhook
+  local f="$1" webhook info
   [[ -s "$f" ]] || die "No $f to import."
   config_settings < "$f" | jq -Rs '{config_env: .}' | ob_put init
   webhook="$( ( source "$f"; printf '%s' "${DISCORD_WEBHOOK_URL:-}" ) )"
-  [[ -z "$webhook" ]] || jq -n --arg u "$webhook" '{webhook_url: $u}' | ob_put alerts
+  info="$( ( source "$f"; printf '%s' "${DISCORD_INFO_WEBHOOK_URL:-}" ) )"
+  [[ -z "$webhook$info" ]] || jq -n --arg u "$webhook" --arg i "$info" \
+    '{webhook_url: $u} + (if $i != "" then {info_webhook_url: $i} else {} end)' | ob_put alerts
   ob_job_token init
   [[ "$(ob_get init config_env | config_settings)" == "$(config_settings < "$f")" ]] \
     || die "Settings read back from OpenBao do not match $f."
@@ -263,6 +265,9 @@ bws_delete() {
 
 # Name of a secret in Bitwarden: "<hostname>/<name>", so several servers can share a project.
 bws_key() { echo "${SERVER_HOSTNAME:-vps}/$1"; }
+
+# notify <info|warning|error> <message>: Discord alert if 85-notify.sh set it up; never fails the caller.
+notify() { command -v vps-notify >/dev/null 2>&1 && vps-notify "$@" >/dev/null 2>&1 || true; }
 
 apt_install() { DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$@"; }
 as_user() { local u="$1"; shift; sudo -u "$u" -H bash -lc "$*"; }

@@ -35,4 +35,6 @@ while IFS= read -r line; do warnings+=("Audit: $line"); done < <(
 join() { local IFS=$'\n'; printf -- '- %s\n' "$@"; }
 (( ${#errors[@]} == 0 ))   || vps-notify error   "$(join "${errors[@]}")"
 (( ${#warnings[@]} == 0 )) || vps-notify warning "$(join "${warnings[@]}")"
-(( ${#errors[@]} + ${#warnings[@]} == 0 )) && echo "All checks passed." || true
+if (( ${#errors[@]} + ${#warnings[@]} == 0 )); then
+  echo "All checks passed."; vps-notify info "Daily check: all good." || true
+fi

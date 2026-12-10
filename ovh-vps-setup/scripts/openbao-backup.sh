@@ -51,4 +51,6 @@ if [[ -n "${BACKUP_RCLONE_REMOTE:-}" ]]; then
     fi
   fi
 fi
-echo "Backup OK: $NAME ($(du -h "$BACKUP_DIR/$NAME" | cut -f1))"
+MSG="Backup OK: $NAME ($(du -h "$BACKUP_DIR/$NAME" | cut -f1))${RCONF:+, copied to $BACKUP_RCLONE_REMOTE}"
+echo "$MSG"
+command -v vps-notify >/dev/null 2>&1 && vps-notify info "$MSG" >/dev/null 2>&1 || true

@@ -84,6 +84,8 @@ install -d -m 750 -o root -g stunnel4 $LE_DIR
 install -m 0644 "\$src/fullchain.pem" $LE_DIR/cert.pem
 install -m 0640 -g stunnel4 "\$src/privkey.pem" $LE_DIR/key.pem
 systemctl try-restart stunnel@openbao
+end="\$(openssl x509 -in $LE_DIR/cert.pem -noout -enddate | cut -d= -f2)"
+command -v vps-notify >/dev/null 2>&1 && vps-notify info "Let's Encrypt certificate for $OPENBAO_DOMAIN renewed, valid until \$end." >/dev/null 2>&1 || true
 CONF
 
 # --- Certificate --------------------------------------------------------------------------------------

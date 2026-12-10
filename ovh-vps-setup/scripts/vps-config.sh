@@ -16,7 +16,7 @@ case "${1:-}" in
     [[ -f "$cfg" ]] || { info "No $cfg: nothing to delete."; exit 0; }
     [[ "$(ob_get init config_env | config_settings)" == "$(config_settings < "$cfg")" ]] \
       || die "$cfg differs from OpenBao: run 'vps-config import $cfg' first."
-    if grep -qE "^(${CONFIG_SECRET_KEYS})=..+" "$cfg"; then
+    if grep -qE "^DISCORD_WEBHOOK_URL=..+" "$cfg"; then
       ob_get alerts webhook_url >/dev/null 2>&1 || die "The Discord webhook in $cfg is not in OpenBao yet (run 85-notify.sh)."
     fi
     shred -u "$cfg"; ok "Deleted $cfg. Settings now come from OpenBao only (vps-config show)."

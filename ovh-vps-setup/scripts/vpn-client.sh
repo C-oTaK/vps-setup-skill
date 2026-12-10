@@ -90,6 +90,7 @@ renew_server() { # force(yes|no)
     chmod 600 "$SRV/server.key"
     systemctl try-restart openvpn-server@server   # connected devices reconnect on their own
     ok "VPN server certificate renewed, valid until $(enddate "$SRV/server.crt")"
+    notify info "VPN server certificate renewed, valid until $(enddate "$SRV/server.crt")."
     cat "$SRV/server.crt" "$SRV/server.key" | bws_save vpn-server-cert "OpenVPN server certificate + key ($SERVER_DAYS days, auto-renewed)"
   fi
   # Once OPENBAO_DOMAIN has its Let's Encrypt certificate, certbot renews that one instead.
@@ -98,6 +99,7 @@ renew_server() { # force(yes|no)
     issue_server openbao "IP:$VPN_IP,DNS:openbao.vpn" "$STL/cert.pem" "$STL/key.pem" stunnel4
     systemctl try-restart stunnel@openbao
     ok "OpenBao TLS certificate renewed, valid until $(enddate "$STL/cert.pem")"
+    notify info "OpenBao TLS certificate (VPN) renewed, valid until $(enddate "$STL/cert.pem")."
     cat "$STL/cert.pem" "$STL/key.pem" | bws_save vpn-openbao-tls "OpenBao TLS certificate + key for https://$VPN_IP:8443 ($SERVER_DAYS days, auto-renewed)"
   fi
 }
@@ -141,6 +143,7 @@ CONF
   rm -f "$EASYRSA_PKI/private/$n.key"   # only the profile holds it now
   bws_save "vpn-client-$n.ovpn" "OpenVPN profile for device $n, valid until $(enddate "$EASYRSA_PKI/issued/$n.crt")" < "$OUT/$n.ovpn"
   echo "Profile: $OUT/$n.ovpn (valid until $(enddate "$EASYRSA_PKI/issued/$n.crt"))"
+  notify info "VPN profile created for device **$n**."
   echo "Copy it to the device, then delete it here:  shred -u $OUT/$n.ovpn"
 }
 
@@ -151,6 +154,7 @@ revoke_client() { # name
   publish_crl
   rm -f "$OUT/$n.ovpn"
   echo "Revoked $n. Its profile no longer connects."
+  notify warning "VPN device **$n** revoked: its profile no longer connects."
 }
 
 case "${1:-}" in
