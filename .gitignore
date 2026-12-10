@@ -4,4 +4,3 @@ ovh-vps-setup/config.env
 
 # Tooling
 node_modules/
-dist/
