@@ -22,7 +22,8 @@ gives private, TLS-protected access to OpenBao.
   scheduled job fetches only its own secret when it runs, and the local config file can be deleted.
 - **Optional extras:** generated secrets saved straight to Bitwarden, a self-hosted VPN (OpenVPN)
   to reach the vault from your devices, your own domain with a free certificate for it, and
-  Discord alerts when something fails or needs attention.
+  Discord alerts when something fails or needs attention, and success messages (backups,
+  renewals) on a second webhook.
 - **Versioned:** each release is a git tag; the server runs a chosen tag and updates with git.
 
 See [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md) for what it builds and how to run it.

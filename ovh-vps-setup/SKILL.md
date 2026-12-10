@@ -78,6 +78,7 @@ Secrets stored, as `<SERVER_HOSTNAME>/<name>` in that project:
 | `openbao-recovery-keys` or `openbao-unseal-keys`, `openbao-root-token` | `71-openbao-init.sh`, at init |
 | `rclone-conf` (Drive token + crypt passwords) | `80-backup.sh`, re-run after `rclone config` |
 | `discord-webhook` | `85-notify.sh` |
+| `discord-info-webhook` | `85-notify.sh` (only with `DISCORD_INFO_WEBHOOK_URL`) |
 | `vpn-ca` (CA cert + key), `vpn-tls-crypt-key`, `vpn-server-cert`, `vpn-openbao-tls` | `72-vpn.sh` when the CA is created; the two server certs again at each renewal |
 | `vpn-client-<name>.ovpn` (one per device; deleted on revoke) | `vpn-client add` / `renew` / `revoke` |
 | `ovh-dns-api` (certbot-dns-ovh keys) | `73-openbao-domain.sh` |
@@ -300,7 +301,7 @@ then on every script and timer job reads what it needs from OpenBao at run time.
 |---|---|---|
 | `config/init` | settings from `config.env` (no secrets) | every script re-run (`init`) |
 | `config/backup` | rclone.conf: Drive token + crypt passwords | `openbao-backup` (`backup`, also writes back the refreshed Drive token) |
-| `config/alerts` | Discord webhook | `vps-notify` (`alerts`) |
+| `config/alerts` | Discord webhooks (alerts, successes) | `vps-notify` (`alerts`) |
 | `config/vpn` | VPN CA private key | `vpn-client` (`vpn`) |
 | `config/certbot` | OVH API keys | certbot pre-hook (`certbot`) |
 | `config/bitwarden` | Bitwarden SM token (only with `BWS_KEEP_TOKEN=yes`) | jobs that save renewals (`bitwarden`) |
@@ -316,23 +317,31 @@ What still lives on disk, by necessity, all root-only:
 - the job tokens above (the "secret zero" every vault needs, kept as narrow as possible);
 - private keys of running services: OpenVPN server and tls-crypt keys, OpenBao TLS key, SSH host
   keys, `claude`'s GitHub key (the programs read them from disk at start);
-- with `NOTIFY_FALLBACK=yes` (default), a copy of the Discord webhook, used only when OpenBao is down
-  or sealed so that this alert still goes out.
+- with `NOTIFY_FALLBACK=yes` (default), copies of both Discord webhooks (`/etc/vps-notify/webhook`
+  and `info-webhook`), used only when OpenBao is down, sealed or unreachable so messages still go out.
 
 Honest limit: with auto-unseal, root on this server can reach everything anyway. The gain is that
 secrets are no longer loose files that leak through copies, backups or mistakes, and each job sees
 only its own secret.
 
 ### 10. Discord alerts (optional, `NOTIFY_ENABLED=yes`)
-Discord: channel > Edit Channel > Integrations > Webhooks > New Webhook > Copy URL. Put it in
-`DISCORD_WEBHOOK_URL` for the first run (or type it at the hidden prompt of `85-notify.sh`); it goes
-to OpenBao (`config/alerts`) and Bitwarden SM, and `config.env` no longer needs it.
+Two webhooks, ideally in two channels. Discord: channel > Edit Channel > Integrations > Webhooks >
+New Webhook > Copy URL. Put the alerts one in `DISCORD_WEBHOOK_URL` and the successes one in
+`DISCORD_INFO_WEBHOOK_URL` for the first run (or type the alerts one at the hidden prompt of
+`85-notify.sh`); they go to OpenBao (`config/alerts`) and Bitwarden SM, and `config.env` no longer
+needs them. Without `DISCORD_INFO_WEBHOOK_URL`, successes are not sent.
 - **Errors** (red), sent at once: a failed backup, VPN maintenance or certificate renewal job (with
   its last log lines); in the daily check, OpenBao sealed or down, no backup for 2 days, disk 90%
   full, failed services.
 - **Warnings** (orange), daily check: every failing line of `90-audit.sh` (certificates expiring,
   config drift...), disk 80% full.
-- `NOTIFY_LEVEL=error` sends errors only; `NOTIFY_TIME` sets the daily check (default 08:00).
+- **Successes** (green), to the second webhook: backup uploaded, VPN/OpenBao certificates renewed,
+  Let's Encrypt certificate renewed, VPN profile created or renewed, daily check all good. A revoked
+  VPN profile is a warning.
+- `NOTIFY_LEVEL=info` (default) sends everything, `warning` drops successes, `error` sends errors
+  only; `NOTIFY_TIME` sets the daily check (default 08:00).
+- Fallback (`NOTIFY_FALLBACK=yes`): when OpenBao is down, sealed or unreachable, each message still
+  goes to its own channel through the root-only copy of its webhook. Never used while OpenBao answers.
 - Test: `vps-notify info "hello"`; run the check now: `vps-health`.
 
 ## Security notes to tell the person
