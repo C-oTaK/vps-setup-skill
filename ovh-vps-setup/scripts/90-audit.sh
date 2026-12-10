@@ -24,7 +24,14 @@ chk "No container published on 0.0.0.0 (except 80/443)" \
 chk "OpenBao running"                "docker ps --format '{{.Names}}' | grep -qx openbao"
 chk "OpenBao unsealed"               "docker exec openbao bao status -format=json | jq -e '.sealed==false'"
 chk "Seal key is mode 400 (auto)"    "! ls /opt/openbao/seal/*.key 2>/dev/null | grep -q . || [ \"$(stat -c %a /opt/openbao/seal/*.key | sort -u)\" = 400 ]"
-chk "OpenBao only on localhost"      "! ss -tlnH | awk '{print \$4}' | grep -E ':8200$' | grep -vE '^127\.0\.0\.1:'"
+# tailscaled's own listener on the tailnet addresses (100.64.0.0/10, fd7a:115c:a1e0::/48) is allowed.
+chk "OpenBao not on public addresses" "! ss -tlnH | awk '{print \$4}' | grep -E ':8200$' | grep -vE '^(127\.0\.0\.1|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9.]+|\[fd7a:115c:a1e0:[0-9a-f:]*\]):'"
+if [[ "${TAILSCALE_ENABLED:-no}" == yes ]]; then
+  chk "Tailscale connected"          "tailscale status --json | jq -e '.BackendState == \"Running\"'"
+  chk "Tailscale Funnel off"         "! tailscale serve status --json | jq -e '(.AllowFunnel // {}) | to_entries | map(.value) | any'"
+  [[ "${TAILSCALE_OPENBAO:-yes}" == yes ]] && \
+  chk "OpenBao served on the tailnet" "tailscale serve status --json | jq -e '.TCP[\"${TAILSCALE_OPENBAO_PORT:-8200}\"]'"
+fi
 chk "Backup timer active"            "systemctl is-active openbao-backup.timer"
 chk "Backup less than 2 days old"    "find $BACKUP_DIR -name '*.snap' -mtime -2 | grep -q ."
 chk "Reboot not pending"             "[ ! -f /var/run/reboot-required ]"
