@@ -1,0 +1,18 @@
+# ~/projects/<name>/compose.yaml : one stack per project.
+name: myproject
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env                     # non-secret settings only; secrets come from OpenBao
+    environment:
+      BAO_ADDR: http://openbao:8200
+    ports:
+      - "127.0.0.1:8000:8000"          # localhost only; put a reverse proxy in front for the web
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    user: "1000:1000"
+    networks: [default, secrets]       # "secrets" only if the app needs OpenBao
+networks:
+  secrets:
+    external: true
