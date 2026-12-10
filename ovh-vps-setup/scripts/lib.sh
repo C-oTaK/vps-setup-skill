@@ -1,0 +1,283 @@
+#!/usr/bin/env bash
+# Shared helpers. Sourced by every step script.
+set -Eeuo pipefail
+
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEMPLATES="$SKILL_DIR/templates"
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
+info() { echo -e "${BLUE}[INFO]${NC} $*"; }
+ok()   { echo -e "${GREEN}[ OK ]${NC} $*"; }
+warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
+die()  { echo -e "${RED}[FAIL]${NC} $*" >&2; exit 1; }
+trap 'die "line $LINENO: $BASH_COMMAND"' ERR
+
+require_root() { [[ $EUID -eq 0 ]] || die "Run as root (sudo -i)."; }
+
+# Settings come from OpenBao (vps-setup-skill/config/init) once 71-openbao-init.sh imported them;
+# config.env is only the first-run bootstrap and can be deleted after that (vps-config).
+load_config() {
+  local cfg="$SKILL_DIR/config.env" from_ob=""
+  if [[ -s "$OB_TOKENS/init" ]] && command -v docker >/dev/null; then
+    from_ob="$(ob_get init config_env 2>/dev/null || true)"
+  fi
+  if [[ -n "$from_ob" ]]; then
+    # shellcheck disable=SC1090
+    source <(printf '%s\n' "$from_ob")
+    if [[ -f "$cfg" ]] && ! diff -q <(config_settings < "$cfg") <(config_settings <<<"$from_ob") >/dev/null; then
+      warn "config.env differs from the settings in OpenBao, which win. To apply the file: vps-config import $cfg"
+    fi
+  else
+    [[ -f "$cfg" ]] || die "Missing $cfg and no settings in OpenBao yet (copy config.env.example and fill it in)."
+    # shellcheck disable=SC1090
+    source "$cfg"
+  fi
+  # Empty SERVER_HOSTNAME = keep the name OVH gave the server (vps-xxxxxxxx.vps.ovh.net); the short
+  # form still names Bitwarden secrets, the VPN CA and Discord titles.
+  if [[ -n "${SERVER_HOSTNAME:-}" ]]; then
+    HOSTNAME_FROM_CONFIG=yes
+    [[ ${#SERVER_HOSTNAME} -le 253 && "$SERVER_HOSTNAME" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$ ]] \
+      || die "SERVER_HOSTNAME must be lowercase letters, digits and hyphens (e.g. vps-claude or vps.example.com)."
+  else
+    HOSTNAME_FROM_CONFIG=no
+    SERVER_HOSTNAME="$(hostname -s)"
+  fi
+  [[ "${ADMIN_SSH_PUBKEY:-}" =~ ^ssh-(ed25519|rsa)|^ecdsa- ]] || die "ADMIN_SSH_PUBKEY is not a public key."
+  : "${CLAUDE_USER:?}" "${SSH_PORT:?}"
+  [[ "$SSH_PORT" =~ ^[0-9]+$ ]] && (( SSH_PORT == 22 || (SSH_PORT >= 1024 && SSH_PORT <= 65535) )) \
+    || die "SSH_PORT must be 22 or 1024-65535."
+}
+
+# Settings lines of a config.env (no comments, no blank lines, no secrets).
+CONFIG_SECRET_KEYS='DISCORD_WEBHOOK_URL|DISCORD_INFO_WEBHOOK_URL'
+config_settings() { grep -vE '^\s*(#|$)' | grep -vE "^(${CONFIG_SECRET_KEYS})=" || true; }
+
+# config_import <file>: settings -> config/init, secrets -> their own paths. Needs an admin token.
+config_import() {
+  local f="$1" webhook info
+  [[ -s "$f" ]] || die "No $f to import."
+  config_settings < "$f" | jq -Rs '{config_env: .}' | ob_put init
+  webhook="$( ( source "$f"; printf '%s' "${DISCORD_WEBHOOK_URL:-}" ) )"
+  info="$( ( source "$f"; printf '%s' "${DISCORD_INFO_WEBHOOK_URL:-}" ) )"
+  [[ -z "$webhook$info" ]] || jq -n --arg u "$webhook" --arg i "$info" \
+    '{webhook_url: $u} + (if $i != "" then {info_webhook_url: $i} else {} end)' | ob_put alerts
+  ob_job_token init
+  [[ "$(ob_get init config_env | config_settings)" == "$(config_settings < "$f")" ]] \
+    || die "Settings read back from OpenBao do not match $f."
+  ok "Settings imported to OpenBao ($OB_MOUNT/config/init)${webhook:+, Discord webhook to config/alerts}."
+}
+
+# Write a file only if content differs.
+# Returns 0 = written, 1 = unchanged, 2 = write failed. Callers that ignore "unchanged" use
+# `|| (( $? == 1 ))` so a failed write still stops the script.
+write_file() { # path mode content(stdin)
+  local path="$1" mode="$2" tmp
+  tmp="$(mktemp)" || { echo "write_file: mktemp failed for $path" >&2; return 2; }
+  cat >"$tmp" || { rm -f "$tmp"; echo "write_file: cannot read content for $path" >&2; return 2; }
+  if [[ -f "$path" ]] && cmp -s "$tmp" "$path"; then rm -f "$tmp"; return 1; fi
+  install -D -m "$mode" "$tmp" "$path" || { rm -f "$tmp"; echo "write_file: cannot write $path" >&2; return 2; }
+  rm -f "$tmp"; info "wrote $path"; return 0
+}
+
+# Prints "true" or "false". `bao status` exits 2 when sealed but still prints JSON, so its exit
+# code is ignored and the JSON is checked instead; anything else (container down) is an error.
+# Prints "true" or "false" for a field of `bao status` (initialized, sealed); same rules as below.
+bao_status_field() {
+  local out s
+  out="$(docker exec openbao bao status -format=json 2>/dev/null || true)"
+  s="$(jq -r --arg f "$1" '.[$f] | if type == "boolean" then tostring else empty end' <<<"$out" 2>/dev/null || true)"
+  [[ -n "$s" ]] || { echo "Cannot read OpenBao status (is the openbao container running?)" >&2; return 2; }
+  echo "$s"
+}
+bao_sealed() {
+  local out s
+  out="$(docker exec openbao bao status -format=json 2>/dev/null || true)"
+  s="$(jq -r '.sealed | if type == "boolean" then tostring else empty end' <<<"$out" 2>/dev/null || true)"
+  [[ -n "$s" ]] || { echo "Cannot read OpenBao status (is the openbao container running?)" >&2; return 2; }
+  echo "$s"
+}
+
+# --- Secrets at run time from OpenBao --------------------------------------------------------------
+# Layout: KV v2 mount "vps-setup-skill", one path per consumer, each read by its own job token:
+#   config/init       copy of config.env (settings, no secrets)    admin only
+#   config/backup     rclone.conf (Drive token + crypt passwords)  token "backup"
+#   config/alerts     Discord webhook                              token "alerts"
+#   config/vpn        VPN CA private key                           token "vpn"
+#   config/certbot    OVH API keys for DNS-01                      token "certbot"
+#   config/bitwarden  Bitwarden SM access token (BWS_KEEP_TOKEN)   token "bitwarden"
+# Job tokens: root-only files in /etc/vps-setup/tokens, policy limited to their path, usable only
+# from this server (bound to 127.0.0.1), periodic (expire after 32 days without renewal).
+# Fetched secrets live in memory, or in RAM under /run/vps-setup when a tool needs a file.
+OB_MOUNT=vps-setup-skill
+OB_TOKENS=/etc/vps-setup/tokens
+OB_RUN=/run/vps-setup
+OB_SETUP_TOKEN="$OB_RUN/setup-token"   # short-lived admin token made by 71-openbao-init.sh (2 h)
+
+# ob <token-file|-> bao-args...: run bao inside the container with that token (by env name only).
+ob() {
+  local tf="$1"; shift
+  (
+    export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN
+    if [[ "$tf" == - ]]; then BAO_TOKEN="${BAO_TOKEN:-}"; else BAO_TOKEN="$(<"$tf")"; fi
+    exec docker exec -i -e BAO_TOKEN -e BAO_ADDR openbao bao "$@"
+  )
+}
+# ob_get <consumer> <field>: print a field of config/<consumer> using that consumer's job token.
+ob_get() { ob "$OB_TOKENS/$1" kv get -mount="$OB_MOUNT" -field="$2" "config/$1"; }
+
+# ob_admin: make sure BAO_TOKEN holds an admin token for setup writes (setup token or prompt).
+ob_admin() {
+  [[ -n "${BAO_TOKEN:-}" ]] && return 0
+  if [[ -s "$OB_SETUP_TOKEN" ]]; then BAO_TOKEN="$(<"$OB_SETUP_TOKEN")"
+    ob - token lookup >/dev/null 2>&1 || BAO_TOKEN=""
+  fi
+  [[ -n "$BAO_TOKEN" ]] || { read -rsp "OpenBao admin token (hidden): " BAO_TOKEN; echo; }
+  export BAO_TOKEN
+  ob - token lookup >/dev/null 2>&1 || die "That OpenBao token does not work."
+}
+
+# ob_put <consumer> < JSON object: write config/<consumer> (admin). Values travel on stdin only.
+ob_put() {
+  ob_admin
+  ob - secrets list -format=json | jq -e --arg m "$OB_MOUNT/" 'has($m)' >/dev/null \
+    || ob - secrets enable -path="$OB_MOUNT" -version=2 kv >/dev/null
+  ob - kv put -mount="$OB_MOUNT" "config/$1" - >/dev/null || die "Could not write $OB_MOUNT/config/$1"
+}
+
+# ob_job_token <consumer> [extra policy HCL]: policy + periodic token for one job (created once).
+ob_job_token() {
+  local c="$1" extra="${2:-}"
+  ob_admin
+  ob - policy write "job-$c" - >/dev/null <<HCL
+path "$OB_MOUNT/data/config/$c" { capabilities = ["read"] }
+path "auth/token/renew-self"      { capabilities = ["update"] }
+$extra
+HCL
+  # Token role: orphan, periodic (dies after 32 days without renewal), usable only from 127.0.0.1,
+  # i.e. from inside the OpenBao container on this server, where every job runs its bao calls.
+  ob - write auth/token/roles/vps-jobs allowed_policies_glob="job-*" orphan=true renewable=true \
+    token_period=768h token_bound_cidrs=127.0.0.1/32 >/dev/null
+  install -d -m 700 "$OB_TOKENS"
+  if [[ ! -s "$OB_TOKENS/$c" ]] || ! ob "$OB_TOKENS/$c" token lookup >/dev/null 2>&1; then
+    local t
+    t="$(ob - token create -role=vps-jobs -policy="job-$c" -display-name="job-$c" -field=token)" \
+      || die "Could not create the OpenBao token for job $c."
+    ( umask 077; printf '%s\n' "$t" > "$OB_TOKENS/$c" ); unset t
+    ok "OpenBao token for job '$c' in $OB_TOKENS/$c (reads only $OB_MOUNT/config/$c)"
+  fi
+}
+
+# Keep a job token alive; called by every job run.
+ob_renew() { ob "$OB_TOKENS/$1" token renew >/dev/null 2>&1 || true; }
+
+# Files named <something>.<pid> in $OB_RUN (RAM) hold secrets fetched for one run.
+ob_cleanup() { rm -f "$OB_RUN"/*."$$" 2>/dev/null || true; }
+trap ob_cleanup EXIT   # scripts with their own EXIT trap call ob_cleanup themselves
+
+# --- Bitwarden Secrets Manager (optional) ------------------------------------------------------
+# Secrets generated on this server are pushed to one Bitwarden SM project with the bws CLI.
+# The machine-account access token is typed at a hidden prompt and kept only in RAM
+# (/run/ovh-vps-setup, gone at reboot); BWS_KEEP_TOKEN=yes also keeps it in OpenBao for timer jobs.
+BWS_RUN_TOKEN=/run/ovh-vps-setup/bws-token
+BWS_KEPT_TOKEN=/etc/bws/token   # earlier versions kept it here; removed by 71-openbao-init.sh
+BWS_PROJECT_CACHE=/run/ovh-vps-setup/bws-project-id   # resolved project UUID, not a secret
+
+bws_enabled() { [[ "${BWS_ENABLED:-no}" == yes ]]; }
+
+# The token is in RAM ($BWS_RUN_TOKEN). With BWS_KEEP_TOKEN=yes it is also kept in OpenBao
+# (config/bitwarden) and fetched back into RAM when a job needs it.
+bws_token_file() {
+  [[ -s "$BWS_RUN_TOKEN" ]] && { echo "$BWS_RUN_TOKEN"; return 0; }
+  local f="$OB_RUN/bws-token.$$"   # fetched for this run only; removed by ob_cleanup on exit
+  [[ -s "$f" ]] && { echo "$f"; return 0; }
+  if [[ -s "$OB_TOKENS/bitwarden" ]]; then
+    local t; t="$(ob_get bitwarden access_token 2>/dev/null)" || return 1
+    [[ -n "$t" ]] || return 1
+    install -d -m 700 "$OB_RUN"
+    ( umask 077; printf '%s' "$t" > "$f" ); unset t
+    ob_renew bitwarden
+    echo "$f"; return 0
+  fi
+  return 1
+}
+
+# Asks for the token once (hidden, never echoed, not in shell history) and checks it can read
+# the project. Later steps reuse it from the RAM file.
+bws_login() {
+  bws_enabled || return 0
+  command -v bws >/dev/null || die "bws is not installed. Run 15-bws.sh first."
+  if ! bws_token_file >/dev/null; then
+    local t
+    read -rsp "Bitwarden SM access token (input hidden): " t; echo
+    [[ -n "$t" ]] || die "No token entered."
+    install -d -m 700 "$(dirname "$BWS_RUN_TOKEN")"
+    ( umask 077; printf '%s' "$t" > "$BWS_RUN_TOKEN" )
+    unset t
+  fi
+  [[ -n "${BWS_PROJECT_ID:-}" || ! -s "$BWS_PROJECT_CACHE" ]] || BWS_PROJECT_ID="$(<"$BWS_PROJECT_CACHE")"
+  if [[ -z "${BWS_PROJECT_ID:-}" ]]; then
+    # Look the project up by name; the machine account only sees the projects it was given.
+    local name="${BWS_PROJECT_NAME:-vps}" list n
+    list="$(bws_cli project list -o json)" || die "bws cannot list projects (wrong token or server URL?)."
+    n="$(jq --arg n "$name" '[.[] | select(.name == $n)] | length' <<<"$list")"
+    [[ "$n" == 1 ]] || die "Expected 1 Bitwarden SM project named '$name', found $n. Set BWS_PROJECT_ID."
+    BWS_PROJECT_ID="$(jq -r --arg n "$name" '.[] | select(.name == $n) | .id' <<<"$list")"
+  fi
+  install -d -m 700 "$(dirname "$BWS_PROJECT_CACHE")"
+  printf '%s\n' "$BWS_PROJECT_ID" > "$BWS_PROJECT_CACHE"
+  [[ "$BWS_PROJECT_ID" =~ ^[0-9a-f-]{36}$ ]] || die "BWS_PROJECT_ID must be a project UUID."
+  bws_cli project get "$BWS_PROJECT_ID" -o none \
+    || die "bws cannot read project $BWS_PROJECT_ID (wrong token, server or project access)."
+}
+
+# Runs bws with the token in its environment only (never on the command line).
+bws_cli() {
+  local f; f="$(bws_token_file)" || die "No Bitwarden SM token; run bws_login first."
+  (
+    export BWS_ACCESS_TOKEN; BWS_ACCESS_TOKEN="$(<"$f")"
+    [[ -z "${BWS_SERVER_URL:-}" ]] || export BWS_SERVER_URL
+    exec bws --color no "$@"
+  )
+}
+
+# bws_put KEY [NOTE] < value
+# Creates or updates secret KEY in the project. The value comes from stdin and is never printed.
+# bws only takes the value as an argument, so it is in that process's command line for the
+# second the call lasts; see "Security notes" in SKILL.md.
+bws_put() {
+  local key="$1" val id note=()
+  [[ -n "${BWS_PROJECT_ID:-}" || ! -s "$BWS_PROJECT_CACHE" ]] || BWS_PROJECT_ID="$(<"$BWS_PROJECT_CACHE")"
+  [[ -n "${BWS_PROJECT_ID:-}" ]] || { warn "bws_put: no project; run bws_login first."; return 1; }
+  [[ -z "${2:-}" ]] || note=(--note "$2")
+  # Explicit returns: callers may run this where set -e is off (if/||) and must see a failure.
+  val="$(cat)" || return 1
+  [[ -n "$val" ]] || { warn "bws_put $key: empty value."; return 1; }
+  id="$(bws_cli secret list "$BWS_PROJECT_ID" -o json)" || { warn "bws: cannot list the project."; return 1; }
+  id="$(jq -r --arg k "$key" '[.[] | select(.key == $k)][0].id // empty' <<<"$id")" || return 1
+  # "--value=" and "--" keep a value that starts with "-" (an SSH key) from being read as an option.
+  if [[ -n "$id" ]]; then
+    bws_cli secret edit -o none "--value=$val" "${note[@]}" -- "$id" || { warn "bws: cannot update $key."; return 1; }
+  else
+    bws_cli secret create -o none "${note[@]}" -- "$key" "$val" "$BWS_PROJECT_ID" || { warn "bws: cannot create $key."; return 1; }
+  fi
+  unset val
+  ok "Stored in Bitwarden SM: $key"
+}
+
+# bws_delete KEY: removes secret KEY from the project if it exists.
+bws_delete() {
+  local key="$1" list id
+  [[ -n "${BWS_PROJECT_ID:-}" || ! -s "$BWS_PROJECT_CACHE" ]] || BWS_PROJECT_ID="$(<"$BWS_PROJECT_CACHE")"
+  list="$(bws_cli secret list "$BWS_PROJECT_ID" -o json)" || return 1
+  id="$(jq -r --arg k "$key" '[.[] | select(.key == $k)][0].id // empty' <<<"$list")" || return 1
+  [[ -z "$id" ]] || { bws_cli secret delete -o none -- "$id" && ok "Deleted from Bitwarden SM: $key"; }
+}
+
+# Name of a secret in Bitwarden: "<hostname>/<name>", so several servers can share a project.
+bws_key() { echo "${SERVER_HOSTNAME:-vps}/$1"; }
+
+# notify <info|warning|error> <message>: Discord alert if 85-notify.sh set it up; never fails the caller.
+notify() { command -v vps-notify >/dev/null 2>&1 && vps-notify "$@" >/dev/null 2>&1 || true; }
+
+apt_install() { DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$@"; }
+as_user() { local u="$1"; shift; sudo -u "$u" -H bash -lc "$*"; }

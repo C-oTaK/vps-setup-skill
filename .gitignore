@@ -1,0 +1,6 @@
+# Local configuration with real values: never commit it
+config.env
+ovh-vps-setup/config.env
+
+# Tooling
+node_modules/

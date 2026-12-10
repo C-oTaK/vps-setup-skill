@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Daily health check -> Discord. Installed as /usr/local/sbin/vps-health by 85-notify.sh.
+# Errors: things that are broken now. Warnings: things that will break if nobody acts.
+set -Euo pipefail
+source /etc/vps-notify/notify.env   # SKILL_DIR BACKUP_DIR
+errors=(); warnings=()
+
+# OpenBao
+st="$(docker exec openbao bao status -format=json 2>/dev/null || true)"
+case "$(jq -r '.sealed | tostring' <<<"$st" 2>/dev/null)" in
+  false) ;;
+  true)  errors+=("OpenBao is **sealed**: projects cannot read secrets. Run \`bao-unseal\`.") ;;
+  *)     errors+=("OpenBao is **not responding** (\`docker logs openbao\`).") ;;
+esac
+
+# Backups
+newest="$(find "$BACKUP_DIR" -name '*.snap' -mtime -2 2>/dev/null | head -1)"
+[[ -n "$newest" ]] || errors+=("No OpenBao backup in the last 2 days (\`journalctl -u openbao-backup\`).")
+
+# Disk
+use="$(df --output=pcent / | tail -1 | tr -dc 0-9)"
+if   (( use >= 90 )); then errors+=("Disk / is ${use}% full.")
+elif (( use >= 80 )); then warnings+=("Disk / is ${use}% full.")
+fi
+
+# Failed systemd units
+failed="$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | xargs)"
+[[ -z "$failed" ]] || errors+=("Failed services: $failed")
+
+# Everything else the audit checks (certificate expiry, firewall, SSH, VPN...): warnings.
+while IFS= read -r line; do warnings+=("Audit: $line"); done < <(
+  bash "$SKILL_DIR/scripts/90-audit.sh" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | sed -n 's/^\[FAIL\] //p' |
+  grep -vE '^(OpenBao running|OpenBao unsealed|Backup less than)' )   # already reported as errors above
+
+join() { local IFS=$'\n'; printf -- '- %s\n' "$@"; }
+(( ${#errors[@]} == 0 ))   || vps-notify error   "$(join "${errors[@]}")"
+(( ${#warnings[@]} == 0 )) || vps-notify warning "$(join "${warnings[@]}")"
+if (( ${#errors[@]} + ${#warnings[@]} == 0 )); then
+  echo "All checks passed."; vps-notify info "Daily check: all good." || true
+fi
