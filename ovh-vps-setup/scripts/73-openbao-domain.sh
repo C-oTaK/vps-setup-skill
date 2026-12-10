@@ -6,8 +6,9 @@
 #   - Certificate: certbot with the DNS-01 challenge through the OVH API (certbot-dns-ovh), so
 #     Let's Encrypt never needs to reach this server. certbot's own timer renews it; a deploy hook
 #     installs it for stunnel and restarts it.
-#   - The OVH API keys are typed at hidden prompts, kept in /etc/letsencrypt/ovh.ini (root, 0600)
-#     and saved to Bitwarden SM when enabled.
+#   - The OVH API keys are typed at hidden prompts and kept in OpenBao (vps-setup-skill/config/certbot),
+#     plus Bitwarden SM when enabled. certbot gets them as a RAM-only file (/run/vps-setup/ovh.ini)
+#     that a pre-hook writes and a post-hook shreds around each renewal.
 source "$(dirname "$0")/lib.sh"; require_root; load_config
 [[ -n "${OPENBAO_DOMAIN:-}" ]] || { info "OPENBAO_DOMAIN is empty: skipping."; exit 0; }
 [[ "${VPN_ENABLED:-no}" == yes && "${VPN_OPENBAO:-yes}" == yes ]] \
@@ -16,7 +17,7 @@ source "$(dirname "$0")/lib.sh"; require_root; load_config
 source /etc/openvpn/vpn.env 2>/dev/null || die "Run 72-vpn.sh first."
 ZONE="${OPENBAO_DNS_ZONE:-$(awk -F. '{print $(NF-1)"."$NF}' <<<"$OPENBAO_DOMAIN")}"
 ENDPOINT="${OVH_API_ENDPOINT:-ovh-eu}"
-INI=/etc/letsencrypt/ovh.ini
+INI="$OB_RUN/ovh.ini"
 LE_DIR=/etc/stunnel/openbao-le
 
 apt_install certbot python3-certbot-dns-ovh
@@ -29,29 +30,48 @@ if [[ "$got" != "$VPN_IP" ]]; then
   warn "Continuing: the certificate does not depend on it, only your devices do."
 fi
 
-# --- OVH API credentials (hidden prompts, root-only file) ------------------------------------------
-if [[ ! -s "$INI" ]]; then
+# --- OVH API credentials: hidden prompts -> OpenBao (config/certbot) -------------------------------
+ob_job_token certbot
+OLD=/etc/letsencrypt/ovh.ini   # earlier versions kept the keys here
+if [[ -s "$OLD" ]] && ! ob_get certbot ovh_ini >/dev/null 2>&1; then
+  jq -Rs '{ovh_ini: .}' < "$OLD" | ob_put certbot
+fi
+if ! ob_get certbot ovh_ini >/dev/null 2>&1; then
   info "OVH API keys for the DNS challenge (see SKILL.md section 8 for the minimal rights)."
   read -rsp "OVH application key (hidden): " ak; echo
   read -rsp "OVH application secret (hidden): " as; echo
   read -rsp "OVH consumer key (hidden): " ck; echo
   [[ -n "$ak" && -n "$as" && -n "$ck" ]] || die "All three OVH keys are needed."
-  install -d -m 700 /etc/letsencrypt
-  ( umask 077; cat > "$INI" <<CONF
-dns_ovh_endpoint = $ENDPOINT
-dns_ovh_application_key = $ak
-dns_ovh_application_secret = $as
-dns_ovh_consumer_key = $ck
-CONF
-  )
+  printf 'dns_ovh_endpoint = %s\ndns_ovh_application_key = %s\ndns_ovh_application_secret = %s\ndns_ovh_consumer_key = %s\n' \
+    "$ENDPOINT" "$ak" "$as" "$ck" | jq -Rs '{ovh_ini: .}' | ob_put certbot
   unset ak as ck
+  ok "OVH API keys stored in OpenBao ($OB_MOUNT/config/certbot)."
   if bws_enabled; then
-    ( bws_login ) && bws_put "$(bws_key ovh-dns-api)" \
-      "OVH API keys for certbot DNS-01 on $ZONE (certbot-dns-ovh ini file)" < "$INI" \
+    ( bws_login ) && ob_get certbot ovh_ini | bws_put "$(bws_key ovh-dns-api)" \
+      "OVH API keys for certbot DNS-01 on $ZONE (certbot-dns-ovh ini file)" \
       || warn "OVH API keys not saved to Bitwarden SM."
   fi
 fi
-chmod 600 "$INI"
+[[ ! -e "$OLD" ]] || shred -u "$OLD"
+
+# certbot hooks: the key file exists in RAM only while certbot renews.
+write_file /etc/letsencrypt/renewal-hooks/pre/10-ovh-ini 0750 <<'CONF' || (( $? == 1 ))
+#!/bin/sh
+# Fetch the OVH API keys from OpenBao into RAM for this renewal (vps-setup-skill/config/certbot).
+set -eu
+install -d -m 700 /run/vps-setup
+umask 077
+BAO_TOKEN="$(cat /etc/vps-setup/tokens/certbot)" BAO_ADDR=http://127.0.0.1:8200
+export BAO_TOKEN BAO_ADDR
+docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao kv get -mount=vps-setup-skill -field=ovh_ini config/certbot \
+  > /run/vps-setup/ovh.ini
+docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao token renew >/dev/null 2>&1 || true
+CONF
+write_file /etc/letsencrypt/renewal-hooks/post/10-ovh-ini 0750 <<'CONF' || (( $? == 1 ))
+#!/bin/sh
+# Remove the OVH API keys from RAM after the renewal.
+[ ! -e /run/vps-setup/ovh.ini ] || shred -u /run/vps-setup/ovh.ini
+CONF
 
 # --- Deploy hook: hand the certificate to stunnel -------------------------------------------------
 write_file /usr/local/sbin/openbao-tls-deploy 0750 <<CONF || (( $? == 1 ))
@@ -68,19 +88,25 @@ CONF
 
 # --- Certificate --------------------------------------------------------------------------------------
 if [[ ! -s "/etc/letsencrypt/live/$OPENBAO_DOMAIN/fullchain.pem" ]]; then
+  /etc/letsencrypt/renewal-hooks/pre/10-ovh-ini
   email=(--register-unsafely-without-email)
   [[ -z "${LE_EMAIL:-}" ]] || email=(-m "$LE_EMAIL")
   certbot certonly --non-interactive --agree-tos "${email[@]}" \
     --authenticator dns-ovh --dns-ovh-credentials "$INI" --dns-ovh-propagation-seconds 60 \
     --key-type ecdsa -d "$OPENBAO_DOMAIN" --deploy-hook /usr/local/sbin/openbao-tls-deploy \
-    || die "certbot failed. Check the OVH API rights (SKILL.md section 8) and /var/log/letsencrypt/letsencrypt.log."
+    || { /etc/letsencrypt/renewal-hooks/post/10-ovh-ini; die "certbot failed. Check the OVH API rights (SKILL.md section 8) and /var/log/letsencrypt/letsencrypt.log."; }
+  /etc/letsencrypt/renewal-hooks/post/10-ovh-ini
 fi
+# Older certificates of this skill pointed at /etc/letsencrypt/ovh.ini: use the RAM path.
+sed -i "s#^dns_ovh_credentials = .*#dns_ovh_credentials = $INI#" "/etc/letsencrypt/renewal/$OPENBAO_DOMAIN.conf" 2>/dev/null || true
 /usr/local/sbin/openbao-tls-deploy
 systemctl enable --now certbot.timer
 
 # --- Point stunnel at the Let's Encrypt certificate --------------------------------------------
 sed -i "s#^cert = .*#cert = $LE_DIR/cert.pem#; s#^key  = .*#key  = $LE_DIR/key.pem#" /etc/stunnel/openbao.conf
 systemctl restart stunnel@openbao   # 72-vpn.sh keeps these paths on later runs
+/etc/letsencrypt/renewal-hooks/pre/10-ovh-ini
 certbot renew --dry-run --cert-name "$OPENBAO_DOMAIN" >/dev/null 2>&1 \
   && ok "Renewal dry run passed" || warn "certbot renew --dry-run failed: check before the certificate expires."
+/etc/letsencrypt/renewal-hooks/post/10-ovh-ini
 ok "OpenBao on the VPN: https://$OPENBAO_DOMAIN:8443 (Let's Encrypt, renewed by certbot.timer)"
