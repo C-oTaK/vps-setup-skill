@@ -10,6 +10,9 @@ done
 
 CONF=/etc/ssh/sshd_config.d/00-hardening.conf
 render() { # ports...
+  # Keep the previous file so a config sshd rejects is never left behind for the next restart.
+  local bak=""
+  if [[ -f "$CONF" ]]; then bak="$(mktemp)"; cp -p "$CONF" "$bak"; fi
   {
     echo "# Managed by ovh-vps-setup. 00- prefix wins over cloud-init's 50- file (first value wins)."
     for p in "$@"; do echo "Port $p"; done
@@ -39,7 +42,11 @@ C
   } > "$CONF"
   chmod 644 "$CONF"
   sshd -t 2>/dev/null || sed -i 's/,mlkem768x25519-sha256//' "$CONF"   # mlkem needs OpenSSH 9.9+
-  sshd -t || die "sshd config invalid, not restarting."
+  if ! sshd -t; then
+    if [[ -n "$bak" ]]; then mv -f "$bak" "$CONF"; else rm -f "$CONF"; fi
+    die "sshd config invalid; previous $CONF restored, sshd not restarted."
+  fi
+  [[ -z "$bak" ]] || rm -f "$bak"
 }
 
 apply() {
