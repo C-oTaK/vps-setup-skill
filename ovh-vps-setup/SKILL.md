@@ -23,7 +23,6 @@ in its own Docker Compose stack and gets its secrets from OpenBao.
 | Python | Miniforge (conda-forge only) for `claude`, `dev` env with latest Python |
 | Secrets | OpenBao in Docker, raft storage, auto-unseal (static key) or manual, `127.0.0.1:8200` + internal `secrets` network, KV v2, file audit log |
 | Backup | daily raft snapshot (systemd timer), 14 days local, encrypted copy on Google Drive via rclone crypt |
-| Private access (optional) | Tailscale: OpenBao reachable from your tailnet only, HTTPS via `tailscale serve`, Funnel off |
 | Secret escrow (optional) | secrets generated on the server go straight to a Bitwarden Secrets Manager project via `bws`, never printed |
 
 Layout of the skill:
@@ -139,7 +138,6 @@ Either `./scripts/install.sh` as root (already `sudo -i` from step 1), or one at
 | `60-python.sh` | Miniforge for claude |
 | `70-openbao.sh` | starts OpenBao. With auto-unseal it creates the seal key once and prints it in base64 (or stores it in Bitwarden SM): the person saves it in their password manager (needed for any restore). |
 | `71-openbao-init.sh` | interactive: shows 5 keys (recovery keys with auto-unseal, unseal keys otherwise) + root token **once**, or with Bitwarden SM stores them there without showing them (if storing fails it falls back to showing them). The person stores them in a password manager. Never write them to disk, a chat, or a file. |
-| `72-tailscale.sh` | only with `TAILSCALE_ENABLED=yes`: installs Tailscale, prints a login URL the person opens to approve the server, then serves OpenBao on the tailnet (see section 7) |
 | `80-backup.sh` | backup timer; then configure Google Drive (below) |
 | `90-audit.sh` | read-only checks; every line should pass |
 
@@ -186,27 +184,6 @@ Rules for every project:
   Never hand out the root token.
 - Python work outside containers: `conda create -n <project> python=3.x`.
 
-### 7. OpenBao over Tailscale (optional, `TAILSCALE_ENABLED=yes`)
-Lets the person (and their other machines) use OpenBao without an SSH tunnel, while it stays off
-the internet. Before running `72-tailscale.sh`:
-1. Create a Tailscale account (free plan is fine) and install Tailscale on their laptop.
-2. Admin console > **DNS**: enable **MagicDNS** and **HTTPS Certificates** (needed for the TLS cert).
-3. Recommended, after the script ran, admin console > **Access controls**: replace the default
-   allow-all so only their own user reaches the VPS, and only on the OpenBao port and `SSH_PORT`:
-   ```json
-   "hosts":  { "vps": "<the server's 100.x.y.z address, from `tailscale ip -4`>" },
-   "grants": [ { "src": ["<their login email>"], "dst": ["vps"], "ip": ["tcp:8200", "tcp:<SSH_PORT>"] } ]
-   ```
-   plus whatever rules their other devices need.
-
-What the script does: joins the tailnet through a login URL (no auth key to store), keeps OpenBao
-bound to `127.0.0.1`, and runs `tailscale serve --https=8200` so `https://<name>.<tailnet>.ts.net:8200`
-reaches it with a valid certificate. Funnel (public sharing) is switched off explicitly and the audit
-checks it. From the laptop: `export BAO_ADDR=https://<name>.<tailnet>.ts.net:8200; bao login`, UI at `/ui`.
-After it works, in the admin console disable key expiry for the server (Machines > ... > Disable key
-expiry) or it drops off the tailnet when its key expires. Turn it off again with
-`TAILSCALE_OPENBAO=no` and a re-run, or `tailscale down`.
-
 ## Security notes to tell the person
 - `claude` needs no sudo: cloning into its home and `docker compose` (docker group) cover the work.
   Docker group membership is root-equivalent, so this stops accidents but is not a hard boundary.
@@ -216,13 +193,7 @@ expiry) or it drops off the tailnet when its key expires. Turn it off again with
 - Docker ignores UFW for published ports. The `"ip": "127.0.0.1"` default plus the audit check is what
   keeps containers private; `0.0.0.0:` publishes are flagged.
 - OpenBao listens without TLS because it is reachable only from the host and an internal network.
-  Use `ssh -p <port> -L 8200:127.0.0.1:8200 root@<ip>` to open the UI at http://localhost:8200,
-  or the Tailscale URL (TLS by Tailscale) when section 7 is on.
-- Tailscale: the tailnet becomes part of the trust boundary. Anyone or any device in it that the
-  access rules allow can reach OpenBao's login page (still needs a token) and sshd (still needs a
-  key). Tailscale adds its own firewall rules for `tailscale0`, so UFW does not filter tailnet
-  traffic: the Tailscale access rules are the control. Keep them tight, keep the tailnet to the
-  person's own devices, and protect the Tailscale account with 2FA.
+  Use `ssh -p <port> -L 8200:127.0.0.1:8200 root@<ip>` to open the UI at http://localhost:8200.
 - After `71-openbao-init.sh`, create a personal auth method (userpass) and revoke the root token.
 - Bitwarden SM: the access token is never on a command line, in a file in the repo, or in
   `config.env`. Scope the machine account to the one project and give the token an expiry. `bws`
