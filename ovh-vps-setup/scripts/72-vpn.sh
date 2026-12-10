@@ -110,7 +110,10 @@ systemctl enable --now vpn-maintain.timer
 
 # --- OpenBao over the tunnel (TLS by stunnel) ---------------------------------------------------
 if [[ "${VPN_OPENBAO:-yes}" == yes ]]; then
-  write_file /etc/stunnel/openbao.conf 0644 <<'CONF' && CHANGED=1 || (( $? == 1 ))
+  # Domain mode (73-openbao-domain.sh) swaps in the Let's Encrypt certificate once it exists.
+  CERT_DIR=/etc/stunnel/openbao
+  [[ -z "${OPENBAO_DOMAIN:-}" || ! -s /etc/stunnel/openbao-le/cert.pem ]] || CERT_DIR=/etc/stunnel/openbao-le
+  write_file /etc/stunnel/openbao.conf 0644 <<CONF && CHANGED=1 || (( $? == 1 ))
 ; Managed by ovh-vps-setup (72-vpn.sh). TLS front for OpenBao, reachable through the VPN only
 ; (UFW opens 8443 on tun0 only).
 foreground = yes
@@ -120,14 +123,15 @@ pid =
 [openbao]
 accept  = 8443
 connect = 127.0.0.1:8200
-cert = /etc/stunnel/openbao/cert.pem
-key  = /etc/stunnel/openbao/key.pem
+cert = $CERT_DIR/cert.pem
+key  = $CERT_DIR/key.pem
 sslVersionMin = TLSv1.2
 CONF
   systemctl enable stunnel@openbao
   systemctl restart stunnel@openbao
   ufw allow in on tun0 to any port 8443 proto tcp comment 'OpenBao via VPN'
-  ok "OpenBao via VPN: https://$VPN_IP:8443 (CA: $SRV/ca.crt)"
+  if [[ $CERT_DIR == /etc/stunnel/openbao-le ]]; then ok "OpenBao via VPN: https://$OPENBAO_DOMAIN:8443"
+  else ok "OpenBao via VPN: https://$VPN_IP:8443 (CA: $SRV/ca.crt)"; fi
 else
   systemctl disable --now stunnel@openbao 2>/dev/null || true
   ufw delete allow in on tun0 to any port 8443 proto tcp >/dev/null 2>&1 || true

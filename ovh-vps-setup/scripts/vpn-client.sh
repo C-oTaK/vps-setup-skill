@@ -81,7 +81,8 @@ renew_server() { # force(yes|no)
     ok "VPN server certificate renewed, valid until $(enddate "$SRV/server.crt")"
     cat "$SRV/server.crt" "$SRV/server.key" | bws_save vpn-server-cert "OpenVPN server certificate + key ($SERVER_DAYS days, auto-renewed)"
   fi
-  if [[ "${VPN_OPENBAO:-yes}" == yes ]] && { [[ $force == yes ]] || expires_soon "$STL/cert.pem" "$RENEW_DAYS"; }; then
+  # With OPENBAO_DOMAIN, stunnel uses the Let's Encrypt certificate that certbot renews instead.
+  if [[ "${VPN_OPENBAO:-yes}" == yes && -z "${OPENBAO_DOMAIN:-}" ]] && { [[ $force == yes ]] || expires_soon "$STL/cert.pem" "$RENEW_DAYS"; }; then
     install -d -m 750 -o root -g stunnel4 "$STL"
     issue_server openbao "IP:$VPN_IP,DNS:openbao.vpn" "$STL/cert.pem" "$STL/key.pem" stunnel4
     systemctl try-restart stunnel@openbao
