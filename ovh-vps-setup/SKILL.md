@@ -23,7 +23,7 @@ in its own Docker Compose stack and gets its secrets from OpenBao.
 | Python | Miniforge (conda-forge only) for `claude`, `dev` env with latest Python |
 | Secrets | OpenBao in Docker, raft storage, auto-unseal (static key) or manual, `127.0.0.1:8200` + internal `secrets` network, KV v2, file audit log |
 | Backup | daily raft snapshot (systemd timer), 14 days local, encrypted copy on Google Drive via rclone crypt |
-| Private access (optional) | self-hosted OpenVPN with its own CA, one profile per device, revocation; OpenBao over the tunnel only, with TLS |
+| Private access (optional) | self-hosted OpenVPN with its own CA, one profile per device, revocation, auto-renewed server certificates; OpenBao over the tunnel only, with TLS, optionally on your own domain with Let's Encrypt |
 | Secret escrow (optional) | secrets generated on the server go straight to a Bitwarden Secrets Manager project via `bws`, never printed |
 
 Layout of the skill:
@@ -77,6 +77,13 @@ Secrets stored, as `<SERVER_HOSTNAME>/<name>` in that project:
 | `openbao-seal-key` (base64, auto-unseal only) | `70-openbao.sh`, when the key is created |
 | `openbao-recovery-keys` or `openbao-unseal-keys`, `openbao-root-token` | `71-openbao-init.sh`, at init |
 | `rclone-conf` (Drive token + crypt passwords) | `80-backup.sh`, re-run after `rclone config` |
+| `vpn-ca` (CA cert + key), `vpn-tls-crypt-key`, `vpn-server-cert`, `vpn-openbao-tls` | `72-vpn.sh` when the CA is created; the two server certs again at each renewal |
+| `vpn-client-<name>.ovpn` (one per device; deleted on revoke) | `vpn-client add` / `renew` / `revoke` |
+| `ovh-dns-api` (certbot-dns-ovh keys) | `73-openbao-domain.sh` |
+
+Renewals run from a timer, without a person at the prompt: they reach Bitwarden only when the
+token is kept on the server (`BWS_KEEP_TOKEN=yes`); otherwise they log "Not saved to Bitwarden SM"
+and the person can run `vpn-client backup` after `15-bws.sh` when they want a fresh copy.
 
 When setup is done: run `bws-forget` on the server and revoke the access token in Bitwarden
 (machine account > Access tokens), unless they chose to keep it.
@@ -140,6 +147,7 @@ Either `./scripts/install.sh` as root (already `sudo -i` from step 1), or one at
 | `70-openbao.sh` | starts OpenBao. With auto-unseal it creates the seal key once and prints it in base64 (or stores it in Bitwarden SM): the person saves it in their password manager (needed for any restore). |
 | `71-openbao-init.sh` | interactive: shows 5 keys (recovery keys with auto-unseal, unseal keys otherwise) + root token **once**, or with Bitwarden SM stores them there without showing them (if storing fails it falls back to showing them). The person stores them in a password manager. Never write them to disk, a chat, or a file. |
 | `72-vpn.sh` | only with `VPN_ENABLED=yes`: OpenVPN server, CA and TLS front for OpenBao (see section 7) |
+| `73-openbao-domain.sh` | only with `OPENBAO_DOMAIN` set: Let's Encrypt certificate for OpenBao on the VPN (see section 8) |
 | `80-backup.sh` | backup timer; then configure Google Drive (below) |
 | `90-audit.sh` | read-only checks; every line should pass |
 
@@ -194,12 +202,26 @@ What `72-vpn.sh` sets up:
 - a private CA with easy-rsa (ECDSA P-384) in `/etc/openvpn/pki`, root only;
 - OpenVPN on `VPN_PROTO`/`VPN_PORT` (UDP 1194 by default): tls-crypt (unauthenticated packets are
   dropped before any TLS), TLS 1.2+, AES-256-GCM or ChaCha20, client certificates checked against
-  a revocation list on every connect, refreshed monthly by a timer;
+  a revocation list on every connect;
 - a split tunnel: devices only route the VPN subnet through it, and the server does no routing or
   NAT, so the VPN reaches this server and nothing else;
 - OpenBao stays bound to `127.0.0.1:8200`. stunnel serves it with TLS on port 8443, and UFW opens
   that port **on the tunnel interface only**. Its certificate comes from the same CA, valid for
-  `10.8.0.1` and `openbao.vpn`.
+  `10.8.0.1` and `openbao.vpn` (or a Let's Encrypt one with a domain, section 8).
+
+Certificates and renewal:
+
+| Certificate | Lifetime | Renewal |
+|---|---|---|
+| VPN CA | 10 years | manual (rebuild the PKI and re-issue profiles); the audit warns 60 days ahead |
+| VPN server | 90 days | **automatic**: the weekly `vpn-maintain.timer` renews it when under 60 days remain (about every 30 days) and restarts OpenVPN; devices reconnect by themselves |
+| OpenBao TLS (VPN CA) | 90 days | **automatic**, same timer, restarts stunnel |
+| OpenBao TLS (Let's Encrypt, section 8) | 90 days | **automatic** by `certbot.timer` |
+| Device profiles | 825 days (~2 years) | manual: `vpn-client renew <name>` gives a new profile; the audit warns 60 days ahead |
+| Revocation list | 180 days | **automatic**, re-signed weekly |
+
+`vpn-client renew-server` forces the server renewals, `vpn-client list` shows every expiry date.
+The CA key has no passphrase so this runs unattended; it is root-only (and in Bitwarden SM if enabled).
 
 If OVH's Edge Network Firewall is on, allow `VPN_PROTO`/`VPN_PORT` there too.
 
@@ -209,11 +231,12 @@ vpn-client add laptop        # writes /root/vpn-clients/laptop.ovpn (holds that 
 scp -P <SSH_PORT> root@<ip>:/root/vpn-clients/laptop.ovpn .     # from the laptop
 shred -u /root/vpn-clients/laptop.ovpn                          # then on the server
 vpn-client list
+vpn-client renew laptop      # certificate close to expiry: new profile, old one revoked
 vpn-client revoke laptop     # lost or retired device
 ```
 Import the `.ovpn` in any OpenVPN client: OpenVPN Connect, the `openvpn` package, NetworkManager,
 Tunnelblick or OpenVPN for Android. Treat the file like a private key (password manager or an
-encrypted disk). Client certificates are valid 825 days; issue a new profile before then.
+encrypted disk), or keep it in Bitwarden SM, where `vpn-client` saves it when enabled.
 
 Using OpenBao through the tunnel, from the laptop:
 ```bash
@@ -226,8 +249,42 @@ browser (or accept the warning after checking the fingerprint). SSH also works t
 `ssh -p <SSH_PORT> root@10.8.0.1`.
 
 Turning it off: `VPN_ENABLED=no` stops nothing by itself; run
-`systemctl disable --now openvpn-server@server stunnel@openbao vpn-crl.timer`,
+`systemctl disable --now openvpn-server@server stunnel@openbao vpn-maintain.timer`,
 `ufw delete allow <VPN_PORT>/<VPN_PROTO>` and `ufw delete allow in on tun0 to any port 8443 proto tcp`.
+
+### 8. A domain for OpenBao on the VPN (optional, `OPENBAO_DOMAIN`)
+With a domain at OVH, OpenBao on the VPN gets a normal name and a Let's Encrypt certificate that
+every browser and `bao` trust, e.g. `https://bao.example.com:8443`. It still works **only on the
+VPN**: the name points to the VPN address and no port is opened on the internet.
+
+1. **DNS record**, OVH control panel > Domain names > the zone > DNS zone > Add an entry > `A`:
+   sub-domain `bao`, target `10.8.0.1` (the VPN address). Some home routers and DNS filters
+   (Pi-hole, "DNS rebinding protection") hide answers with private addresses; if the name does not
+   resolve on a device, add `10.8.0.1 bao.example.com` to its hosts file.
+2. **OVH API keys** for the DNS-01 challenge, with the smallest rights OVH allows: open
+   https://eu.api.ovh.com/createToken/ (Canada: ca.api.ovh.com), validity "Unlimited" (or a date,
+   then renew the keys before it), and exactly these rights, with your zone instead of `example.com`:
+   ```
+   GET     /domain/zone/
+   GET     /domain/zone/example.com/*
+   POST    /domain/zone/example.com/*
+   PUT     /domain/zone/example.com/*
+   DELETE  /domain/zone/example.com/*
+   ```
+   That lets certbot add and remove its temporary TXT record in this one zone and nothing else in
+   the OVH account. The person types the application key, application secret and consumer key at
+   the hidden prompts of `73-openbao-domain.sh`; never in the chat. They are kept in
+   `/etc/letsencrypt/ovh.ini` (root, 0600) and saved to Bitwarden SM when enabled.
+3. `config.env`: `OPENBAO_DOMAIN="bao.example.com"` (optional `LE_EMAIL` for expiry mails), then
+   run `73-openbao-domain.sh`. It gets the certificate, installs it for stunnel and checks a renewal
+   dry run. `certbot.timer` renews it; its deploy hook restarts stunnel.
+
+On the laptop, with the VPN up: `export BAO_ADDR=https://bao.example.com:8443` (no `BAO_CACERT`
+needed). The VPN itself keeps using its private CA.
+
+Privacy: every Let's Encrypt certificate is published in public Certificate Transparency logs, so
+the name `bao.example.com` becomes public. It only points to a private address, so that reveals the
+name, not a way in. Pick a name that says nothing you mind.
 
 ## Security notes to tell the person
 - `claude` needs no sudo: cloning into its home and `docker compose` (docker group) cover the work.
