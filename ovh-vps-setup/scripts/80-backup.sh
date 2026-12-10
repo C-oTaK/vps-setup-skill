@@ -34,14 +34,24 @@ systemctl daemon-reload
 systemctl enable --now openbao-backup.timer
 ok "Backup timer enabled: $(systemctl list-timers openbao-backup.timer --no-legend | awk '{print $1, $2}')"
 
-if [[ -n "${BACKUP_RCLONE_REMOTE:-}" && ! -s /etc/openbao-backup/rclone.conf ]]; then
-  warn "Google Drive not configured yet. See SKILL.md 'Google Drive backup' then run:"
-  warn "  sudo rclone config --config /etc/openbao-backup/rclone.conf"
-  bws_enabled && warn "Then re-run 80-backup.sh to store that config (with the crypt passwords) in Bitwarden SM."
-elif [[ -s /etc/openbao-backup/rclone.conf ]] && bws_enabled; then
-  # Holds the Drive token and the crypt passwords (rclone-obscured, i.e. reversible).
-  bws_login
-  bws_put "$(bws_key rclone-conf)" "rclone.conf for the OpenBao offsite backup (Drive token + crypt passwords)." \
-    < /etc/openbao-backup/rclone.conf
+# rclone.conf holds the Drive token and the crypt passwords (rclone-obscured, i.e. reversible).
+# It is written in RAM by `rclone config`, imported here into OpenBao (config/backup), then shredded.
+NEW_RCONF=/run/vps-setup/rclone.conf
+[[ -s "$NEW_RCONF" || ! -s /etc/openbao-backup/rclone.conf ]] || NEW_RCONF=/etc/openbao-backup/rclone.conf  # earlier versions
+if [[ -s "$NEW_RCONF" ]]; then
+  jq -Rs '{rclone_conf: .}' < "$NEW_RCONF" | ob_put backup
+  [[ "$(ob_get backup rclone_conf)" == "$(<"$NEW_RCONF")" ]] || die "rclone config read back from OpenBao differs; file kept."
+  if bws_enabled; then
+    ( bws_login ) && bws_put "$(bws_key rclone-conf)" \
+      "rclone.conf for the OpenBao offsite backup (Drive token + crypt passwords)." < "$NEW_RCONF" \
+      || warn "rclone config not saved to Bitwarden SM."
+  fi
+  shred -u "$NEW_RCONF"
+  ok "rclone config stored in OpenBao ($OB_MOUNT/config/backup); local file shredded."
+elif [[ -n "${BACKUP_RCLONE_REMOTE:-}" ]] && ! ob_get backup rclone_conf >/dev/null 2>&1; then
+  warn "Google Drive not configured yet. See SKILL.md 'Google Drive backup': run"
+  warn "  sudo install -d -m 700 /run/vps-setup && sudo rclone config --config /run/vps-setup/rclone.conf"
+  warn "then re-run 80-backup.sh to move it into OpenBao."
 fi
+rm -f /etc/openbao-backup/token
 info "Test now: sudo systemctl start openbao-backup && journalctl -u openbao-backup -n 20"

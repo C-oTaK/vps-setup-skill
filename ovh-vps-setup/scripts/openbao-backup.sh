@@ -2,10 +2,14 @@
 # Daily OpenBao raft snapshot -> local dir (+ optional rclone crypt remote). Installed by 80-backup.sh.
 set -Eeuo pipefail
 source /etc/openbao-backup/backup.env
-TOKEN="$(cat /etc/openbao-backup/token)"
+# Job token: reads/writes only vps-setup-skill/config/backup and takes raft snapshots.
+export BAO_TOKEN BAO_ADDR=http://127.0.0.1:8200
+BAO_TOKEN="$(cat /etc/vps-setup/tokens/backup)"   # passed to docker by name, never on a command line
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 NAME="openbao-$STAMP.snap"
-bx() { docker exec -e BAO_TOKEN="$TOKEN" -e BAO_ADDR=http://127.0.0.1:8200 openbao bao "$@"; }
+bx() { docker exec -i -e BAO_TOKEN -e BAO_ADDR openbao bao "$@"; }
+RCONF=""
+trap '[[ -z "$RCONF" ]] || shred -u "$RCONF" 2>/dev/null || true' EXIT
 
 # Prints "true" or "false". `bao status` exits 2 when sealed but still prints JSON, so its exit
 # code is ignored and the JSON is checked instead; anything else (container down) is an error.
@@ -29,9 +33,22 @@ bx operator raft snapshot save "/openbao/backup/$NAME"
 tar -C /opt/openbao -czf "$BACKUP_DIR/openbao-config-$STAMP.tgz" compose.yaml config
 find "$BACKUP_DIR" -type f -mtime +"$BACKUP_LOCAL_DAYS" -delete
 
-if [[ -n "${BACKUP_RCLONE_REMOTE:-}" ]] && rclone listremotes --config /etc/openbao-backup/rclone.conf | grep -q "^${BACKUP_RCLONE_REMOTE%%:*}:"; then
-  R="rclone --config /etc/openbao-backup/rclone.conf"
-  $R copy "$BACKUP_DIR" "$BACKUP_RCLONE_REMOTE" --max-age 2d
-  $R delete "$BACKUP_RCLONE_REMOTE" --min-age "${BACKUP_REMOTE_DAYS}d"
+# Offsite copy: rclone.conf (Drive token + crypt passwords) comes from OpenBao into RAM for this
+# run only. rclone may refresh the Drive token in it; the new version is written back.
+if [[ -n "${BACKUP_RCLONE_REMOTE:-}" ]]; then
+  ORIG="$(bx kv get -mount=vps-setup-skill -field=rclone_conf config/backup 2>/dev/null || true)"
+  if [[ -z "$ORIG" ]]; then
+    echo "Offsite copy skipped: no rclone config in OpenBao yet (see SKILL.md, Google Drive backup)." >&2
+  else
+    install -d -m 700 /run/vps-setup
+    RCONF="$(mktemp /run/vps-setup/rclone.XXXXXX)"
+    printf '%s\n' "$ORIG" > "$RCONF"
+    R=(rclone --config "$RCONF")
+    "${R[@]}" copy "$BACKUP_DIR" "$BACKUP_RCLONE_REMOTE" --max-age 2d
+    "${R[@]}" delete "$BACKUP_RCLONE_REMOTE" --min-age "${BACKUP_REMOTE_DAYS}d"
+    if [[ "$(cat "$RCONF")" != "$ORIG" ]]; then
+      jq -Rs '{rclone_conf: .}' < "$RCONF" | bx kv put -mount=vps-setup-skill config/backup - >/dev/null
+    fi
+  fi
 fi
 echo "Backup OK: $NAME ($(du -h "$BACKUP_DIR/$NAME" | cut -f1))"
