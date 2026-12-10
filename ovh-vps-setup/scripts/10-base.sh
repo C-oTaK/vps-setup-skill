@@ -16,24 +16,28 @@ timedatectl set-ntp true
 # Swap
 if [[ -n "${SWAP_SIZE:-}" ]] && ! swapon --show | grep -q /swapfile; then
   info "Creating ${SWAP_SIZE} swap"
-  fallocate -l "$SWAP_SIZE" /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  # One command per line: inside an && chain a failure would not stop the script (set -e).
+  fallocate -l "$SWAP_SIZE" /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
   grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
 # Automatic security updates. Auto-reboot stays OFF so a reboot never surprises a running project.
-write_file /etc/apt/apt.conf.d/20auto-upgrades 0644 <<'CONF' || true
+write_file /etc/apt/apt.conf.d/20auto-upgrades 0644 <<'CONF' || (( $? == 1 ))
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::AutocleanInterval "7";
 CONF
-write_file /etc/apt/apt.conf.d/52unattended-local 0644 <<'CONF' || true
+write_file /etc/apt/apt.conf.d/52unattended-local 0644 <<'CONF' || (( $? == 1 ))
 Unattended-Upgrade::Remove-Unused-Dependencies "true";
 Unattended-Upgrade::Automatic-Reboot "false";
 CONF
 systemctl enable --now unattended-upgrades
 
 # Kernel / network hardening. ip_forward stays as Docker sets it.
-write_file /etc/sysctl.d/90-hardening.conf 0644 <<'CONF' || true
+write_file /etc/sysctl.d/90-hardening.conf 0644 <<'CONF' || (( $? == 1 ))
 net.ipv4.conf.all.rp_filter = 1
 net.ipv4.conf.default.rp_filter = 1
 net.ipv4.conf.all.accept_redirects = 0
