@@ -7,11 +7,12 @@ Generated secrets can optionally go straight to Bitwarden Secrets Manager.
 
 See [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md) for what it builds and how to run it.
 
-## Install the skill
+## Get it onto the VPS
 
-Download `ovh-vps-setup-<version>.zip` from the
-[latest release](../../releases/latest) and add it to Claude as a skill, or copy the
-`ovh-vps-setup/` folder into your skills directory.
+The VPS clones this repository with git and runs the scripts from a checked-out release tag:
+the tag is the version. Updating is `git fetch --tags && git checkout <new tag>`. Step 1 of
+[`SKILL.md`](ovh-vps-setup/SKILL.md#1-clone-the-repository-and-configure) has the commands,
+including the read-only deploy key the VPS needs because the repository is private.
 
 ## Releases
 
@@ -23,7 +24,8 @@ commit messages:
 | `develop` | prerelease, `beta`   | `1.0.0-beta.1`  |
 | `main`    | stable               | `1.0.0`         |
 
-Each release gets a git tag, GitHub release notes and the zipped skill as an asset.
+Each release is a git tag (`v1.0.0-beta.1`, `v1.0.0`, ...) with GitHub release notes; nothing is
+packaged. Check out a tag on the VPS to run exactly that version.
 
 ### Commit messages
 

@@ -80,17 +80,52 @@ Secrets stored, as `<SERVER_HOSTNAME>/<name>` in that project:
 When setup is done: run `bws-forget` on the server and revoke the access token in Bitwarden
 (machine account > Access tokens), unless they chose to keep it.
 
-### 1. Copy the skill and configure
+### 1. Clone the repository and configure
+The skill lives in a private GitHub repo (`<owner>/vps-setup-skill`), cloned as root into
+`/opt/vps-setup-skill`. The VPS reads it with its own **read-only deploy key**, so no personal
+credential goes on the server.
 ```bash
-scp -r ovh-vps-setup ubuntu@<ip>:~/
 ssh ubuntu@<ip>
-cd ~/ovh-vps-setup && cp config.env.example config.env && nano config.env
-sudo ./scripts/00-preflight.sh
+sudo -i
+apt-get update && apt-get install -y git
+ssh-keygen -t ed25519 -N '' -C "root@$(hostname) vps-setup-skill" -f ~/.ssh/vps-setup-skill
+cat ~/.ssh/vps-setup-skill.pub
 ```
-Do not use `curl | bash`. The scripts are copied, read and then run.
+The person adds that public key in GitHub: repo > Settings > Deploy keys > Add, **without** write
+access. Then:
+```bash
+cat >> ~/.ssh/config <<'EOF'
+Host github-vps-setup
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/vps-setup-skill
+  IdentitiesOnly yes
+EOF
+ssh-keyscan -t ed25519 github.com | ssh-keygen -lf -   # must print SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU
+ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
+git clone git@github-vps-setup:<owner>/vps-setup-skill.git /opt/vps-setup-skill
+cd /opt/vps-setup-skill && git tag --sort=-v:refname | head   # list versions
+git checkout v1.0.0                                      # the version to run
+cd ovh-vps-setup && cp config.env.example config.env && chmod 600 config.env && nano config.env
+./scripts/00-preflight.sh
+```
+`config.env` is in `.gitignore`, so `git pull` never touches it. Do not use `curl | bash`: the
+scripts are cloned, read and then run.
+
+**Release tags are the versions.** The VPS always runs a checked-out tag: stable `vX.Y.Z` from
+`main`, or `vX.Y.Z-beta.N` from `develop` to try a prerelease. `git describe --tags` shows which
+one is running.
+
+**Updating later:** read the release notes on GitHub, then
+```bash
+cd /opt/vps-setup-skill && git fetch --tags
+git checkout v1.1.0                                   # the new tag
+diff ovh-vps-setup/config.env.example ovh-vps-setup/config.env   # new settings to copy over
+```
+and re-run the steps that changed; every step is idempotent. To roll back, check out the previous tag.
 
 ### 2. Run the steps
-Either `./scripts/install.sh` as root (`sudo -i` from the `ubuntu` login), or one at a time (preferred the first time):
+Either `./scripts/install.sh` as root (already `sudo -i` from step 1), or one at a time (preferred the first time):
 
 | Step | Notes |
 |---|---|
@@ -139,7 +174,7 @@ keys; projects that need secrets fail until then. `90-audit.sh` shows "Reboot no
 ```bash
 sudo -iu claude
 cd ~/projects && git clone git@github.com:<owner>/<repo>.git && cd <repo>
-cp ~/ovh-vps-setup/templates/project/compose.yaml .   # if the repo has none
+cp /opt/vps-setup-skill/ovh-vps-setup/templates/project/compose.yaml .   # if the repo has none
 docker compose up -d --build
 ```
 Rules for every project:
