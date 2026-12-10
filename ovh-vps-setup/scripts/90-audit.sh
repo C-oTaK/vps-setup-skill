@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Read-only security audit. Safe to run any time.
+source "$(dirname "$0")/lib.sh"; require_root; load_config
+trap - ERR; set +e
+pass=0; fail=0
+chk() { if eval "$2" &>/dev/null; then ok "$1"; ((pass++)); else echo -e "${RED}[FAIL]${NC} $1"; ((fail++)); fi; }
+sshv() { sshd -T 2>/dev/null | grep -qi "^$1 $2$"; }
+
+chk "SSH: root key-only"             "sshv permitrootlogin without-password || sshv permitrootlogin prohibit-password"
+chk "SSH: passwords disabled"        "sshv passwordauthentication no"
+chk "SSH: AllowUsers set"            "sshd -T | grep -qi '^allowusers'"
+chk "SSH: on port $SSH_PORT only"     "[ \"$(sshd -T | awk '/^port /{print $2}' | xargs)\" = \"$SSH_PORT\" ]"
+chk "UFW: port 22 closed (if moved)" "[ $SSH_PORT = 22 ] || ! ufw status | grep -qE '^22/tcp'"
+chk "UFW active"                     "ufw status | grep -q 'Status: active'"
+chk "UFW default deny incoming"      "ufw status verbose | grep -q 'deny (incoming)'"
+chk "fail2ban sshd jail"             "fail2ban-client status sshd"
+chk "fail2ban recidive jail"         "fail2ban-client status recidive"
+chk "Unattended upgrades enabled"    "systemctl is-enabled unattended-upgrades"
+chk "No passwordless sudo"           "! grep -rqs NOPASSWD /etc/sudoers /etc/sudoers.d"
+chk "$CLAUDE_USER has no sudo"       "! id -nG $CLAUDE_USER | grep -qw sudo"
+chk "Docker default bind 127.0.0.1"  "jq -e '.ip==\"127.0.0.1\"' /etc/docker/daemon.json"
+chk "No container published on 0.0.0.0 (except 80/443)" \
+    "! docker ps --format '{{.Ports}}' | tr ',' '\n' | grep -E '0\.0\.0\.0:|\[::\]:' | grep -vE ':(80|443)->'"
+chk "OpenBao running"                "docker ps --format '{{.Names}}' | grep -qx openbao"
+chk "OpenBao unsealed"               "docker exec openbao bao status -format=json | jq -e '.sealed==false'"
+chk "Seal key is mode 400 (auto)"    "! ls /opt/openbao/seal/*.key 2>/dev/null | grep -q . || [ \"$(stat -c %a /opt/openbao/seal/*.key | sort -u)\" = 400 ]"
+chk "OpenBao only on localhost"      "! ss -tlnH | awk '{print \$4}' | grep -E ':8200$' | grep -vE '^127\.0\.0\.1:'"
+chk "Backup timer active"            "systemctl is-active openbao-backup.timer"
+chk "Backup less than 2 days old"    "find $BACKUP_DIR -name '*.snap' -mtime -2 | grep -q ."
+chk "Reboot not pending"             "[ ! -f /var/run/reboot-required ]"
+
+echo; info "Listening sockets:"; ss -tlnH | awk '{print "  "$4}' | sort -u
+echo; echo "Passed: $pass  Failed: $fail"; ((fail==0))

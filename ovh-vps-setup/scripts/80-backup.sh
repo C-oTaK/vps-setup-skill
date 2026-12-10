@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Install the backup job as a systemd timer (daily 03:15 + random delay).
+source "$(dirname "$0")/lib.sh"; require_root; load_config
+
+install -d -m 700 /etc/openbao-backup
+write_file /etc/openbao-backup/backup.env 0600 <<CONF || true
+BACKUP_DIR="$BACKUP_DIR"
+BACKUP_LOCAL_DAYS="$BACKUP_LOCAL_DAYS"
+BACKUP_RCLONE_REMOTE="$BACKUP_RCLONE_REMOTE"
+BACKUP_REMOTE_DAYS="$BACKUP_REMOTE_DAYS"
+CONF
+install -m 0750 "$SKILL_DIR/scripts/openbao-backup.sh" /usr/local/sbin/openbao-backup
+
+write_file /etc/systemd/system/openbao-backup.service 0644 <<'CONF' || true
+[Unit]
+Description=OpenBao raft snapshot backup
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/openbao-backup
+CONF
+write_file /etc/systemd/system/openbao-backup.timer 0644 <<'CONF' || true
+[Unit]
+Description=Daily OpenBao backup
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=15m
+Persistent=true
+[Install]
+WantedBy=timers.target
+CONF
+systemctl daemon-reload
+systemctl enable --now openbao-backup.timer
+ok "Backup timer enabled: $(systemctl list-timers openbao-backup.timer --no-legend | awk '{print $1, $2}')"
+
+if [[ -n "${BACKUP_RCLONE_REMOTE:-}" && ! -s /etc/openbao-backup/rclone.conf ]]; then
+  warn "Google Drive not configured yet. See SKILL.md 'Google Drive backup' then run:"
+  warn "  sudo rclone config --config /etc/openbao-backup/rclone.conf"
+fi
+info "Test now: sudo systemctl start openbao-backup && journalctl -u openbao-backup -n 20"
