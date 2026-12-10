@@ -50,7 +50,7 @@ CH="/home/$CLAUDE_USER"
 if [[ ! -f "$CH/.ssh/id_ed25519_github" ]]; then
   as_user "$CLAUDE_USER" "ssh-keygen -t ed25519 -N '' -C '$CLAUDE_USER@$SERVER_HOSTNAME github' -f ~/.ssh/id_ed25519_github"
 fi
-write_file "$CH/.ssh/config" 0600 <<CONF || true
+write_file "$CH/.ssh/config" 0600 <<CONF || (( $? == 1 ))
 Host github.com
   HostName github.com
   User git

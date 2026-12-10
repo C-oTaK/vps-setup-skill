@@ -25,11 +25,16 @@ load_config() {
     || die "SSH_PORT must be 22 or 1024-65535."
 }
 
-# Write a file only if content differs; prints whether it changed.
+# Write a file only if content differs.
+# Returns 0 = written, 1 = unchanged, 2 = write failed. Callers that ignore "unchanged" use
+# `|| (( $? == 1 ))` so a failed write still stops the script.
 write_file() { # path mode content(stdin)
-  local path="$1" mode="$2" tmp; tmp="$(mktemp)"; cat >"$tmp"
+  local path="$1" mode="$2" tmp
+  tmp="$(mktemp)" || { echo "write_file: mktemp failed for $path" >&2; return 2; }
+  cat >"$tmp" || { rm -f "$tmp"; echo "write_file: cannot read content for $path" >&2; return 2; }
   if [[ -f "$path" ]] && cmp -s "$tmp" "$path"; then rm -f "$tmp"; return 1; fi
-  install -D -m "$mode" "$tmp" "$path"; rm -f "$tmp"; info "wrote $path"; return 0
+  install -D -m "$mode" "$tmp" "$path" || { rm -f "$tmp"; echo "write_file: cannot write $path" >&2; return 2; }
+  rm -f "$tmp"; info "wrote $path"; return 0
 }
 
 apt_install() { DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$@"; }

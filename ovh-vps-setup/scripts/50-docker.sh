@@ -8,7 +8,7 @@ if ! command -v docker &>/dev/null; then
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
   chmod a+r /etc/apt/keyrings/docker.asc
   . /etc/os-release
-  write_file /etc/apt/sources.list.d/docker.sources 0644 <<CONF || true
+  write_file /etc/apt/sources.list.d/docker.sources 0644 <<CONF || (( $? == 1 ))
 Types: deb
 URIs: https://download.docker.com/linux/ubuntu
 Suites: ${UBUNTU_CODENAME:-$VERSION_CODENAME}
@@ -21,7 +21,8 @@ fi
 
 # "ip": "127.0.0.1" is the key fix: "-p 8080:80" now binds to localhost only, so Docker can
 # no longer silently punch holes through UFW. Publish on 0.0.0.0 explicitly when you mean it.
-write_file /etc/docker/daemon.json 0644 <<'CONF' && RESTART=1 || RESTART=0
+RESTART=0
+write_file /etc/docker/daemon.json 0644 <<'CONF' && RESTART=1 || (( $? == 1 ))
 {
   "ip": "127.0.0.1",
   "log-driver": "local",
@@ -43,7 +44,7 @@ usermod -aG docker "$CLAUDE_USER"
 docker network inspect secrets &>/dev/null || docker network create --internal secrets
 
 # Weekly cleanup of dangling images/build cache.
-write_file /etc/cron.weekly/docker-prune 0755 <<'CONF' || true
+write_file /etc/cron.weekly/docker-prune 0755 <<'CONF' || (( $? == 1 ))
 #!/bin/sh
 docker system prune -f --filter "until=168h" >/dev/null 2>&1
 CONF

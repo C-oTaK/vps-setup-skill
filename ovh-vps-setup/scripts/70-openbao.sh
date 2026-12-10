@@ -44,8 +44,8 @@ else
 fi
 
 sed "s/__VERSION__/$OPENBAO_VERSION/; s#__BACKUP_DIR__#$BACKUP_DIR#" \
-  "$TEMPLATES/openbao/compose.yaml" | write_file "$D/compose.yaml" 0640 || true
-printf '%s\n' "$HCL" | write_file "$D/config/openbao.hcl" 0640 || true
+  "$TEMPLATES/openbao/compose.yaml" | write_file "$D/compose.yaml" 0640 || (( $? == 1 ))
+printf '%s\n' "$HCL" | write_file "$D/config/openbao.hcl" 0640 || (( $? == 1 ))
 chown "$OB_UID:$OB_GID" "$D/config/openbao.hcl"
 
 cd "$D" && docker compose pull -q && docker compose up -d
@@ -55,7 +55,7 @@ sleep 3
 docker exec openbao bao status || true   # exit 2 = sealed or not initialized yet
 
 # Host-side 'bao' wrapper so you do not need the binary on the host.
-write_file /usr/local/bin/bao 0755 <<'CONF' || true
+write_file /usr/local/bin/bao 0755 <<'CONF' || (( $? == 1 ))
 #!/bin/sh
 exec docker exec -i -e BAO_TOKEN -e BAO_ADDR=http://127.0.0.1:8200 openbao bao "$@"
 CONF

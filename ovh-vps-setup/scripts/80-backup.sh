@@ -3,7 +3,7 @@
 source "$(dirname "$0")/lib.sh"; require_root; load_config
 
 install -d -m 700 /etc/openbao-backup
-write_file /etc/openbao-backup/backup.env 0600 <<CONF || true
+write_file /etc/openbao-backup/backup.env 0600 <<CONF || (( $? == 1 ))
 BACKUP_DIR="$BACKUP_DIR"
 BACKUP_LOCAL_DAYS="$BACKUP_LOCAL_DAYS"
 BACKUP_RCLONE_REMOTE="$BACKUP_RCLONE_REMOTE"
@@ -11,7 +11,7 @@ BACKUP_REMOTE_DAYS="$BACKUP_REMOTE_DAYS"
 CONF
 install -m 0750 "$SKILL_DIR/scripts/openbao-backup.sh" /usr/local/sbin/openbao-backup
 
-write_file /etc/systemd/system/openbao-backup.service 0644 <<'CONF' || true
+write_file /etc/systemd/system/openbao-backup.service 0644 <<'CONF' || (( $? == 1 ))
 [Unit]
 Description=OpenBao raft snapshot backup
 After=docker.service
@@ -20,7 +20,7 @@ Requires=docker.service
 Type=oneshot
 ExecStart=/usr/local/sbin/openbao-backup
 CONF
-write_file /etc/systemd/system/openbao-backup.timer 0644 <<'CONF' || true
+write_file /etc/systemd/system/openbao-backup.timer 0644 <<'CONF' || (( $? == 1 ))
 [Unit]
 Description=Daily OpenBao backup
 [Timer]
