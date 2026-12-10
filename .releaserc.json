@@ -1,0 +1,27 @@
+{
+  "branches": [
+    "main",
+    { "name": "develop", "prerelease": "beta", "channel": "beta" }
+  ],
+  "tagFormat": "v${version}",
+  "plugins": [
+    ["@semantic-release/commit-analyzer", { "preset": "conventionalcommits" }],
+    ["@semantic-release/release-notes-generator", { "preset": "conventionalcommits" }],
+    [
+      "@semantic-release/exec",
+      {
+        "prepareCmd": "mkdir -p dist && zip -qr dist/ovh-vps-setup-${nextRelease.version}.zip ovh-vps-setup -x 'ovh-vps-setup/config.env'"
+      }
+    ],
+    [
+      "@semantic-release/github",
+      {
+        "assets": [
+          { "path": "dist/ovh-vps-setup-*.zip", "label": "ovh-vps-setup skill (zip)" }
+        ],
+        "successComment": false,
+        "failComment": false
+      }
+    ]
+  ]
+}
