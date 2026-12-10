@@ -134,6 +134,15 @@ bws_put() {
   ok "Stored in Bitwarden SM: $key"
 }
 
+# bws_delete KEY: removes secret KEY from the project if it exists.
+bws_delete() {
+  local key="$1" list id
+  [[ -n "${BWS_PROJECT_ID:-}" || ! -s "$BWS_PROJECT_CACHE" ]] || BWS_PROJECT_ID="$(<"$BWS_PROJECT_CACHE")"
+  list="$(bws_cli secret list "$BWS_PROJECT_ID" -o json)" || return 1
+  id="$(jq -r --arg k "$key" '[.[] | select(.key == $k)][0].id // empty' <<<"$list")" || return 1
+  [[ -z "$id" ]] || { bws_cli secret delete -o none -- "$id" && ok "Deleted from Bitwarden SM: $key"; }
+}
+
 # Name of a secret in Bitwarden: "<hostname>/<name>", so several servers can share a project.
 bws_key() { echo "${SERVER_HOSTNAME:-vps}/$1"; }
 

@@ -24,30 +24,33 @@ export EASYRSA=/usr/share/easy-rsa EASYRSA_PKI=/etc/openvpn/pki EASYRSA_BATCH=1 
 ersa() { /usr/share/easy-rsa/easyrsa "$@" >/dev/null 2>&1 || { /usr/share/easy-rsa/easyrsa "$@"; die "easyrsa $1 failed"; }; }
 SRV=/etc/openvpn/server
 
-# --- PKI (created once) --------------------------------------------------------------------------
+# --- PKI ----------------------------------------------------------------------------------------------
+# CA (10 years, no passphrase so renewals run unattended; root only) and device certificates
+# are managed by easy-rsa. The server and OpenBao TLS certificates are short-lived (90 days) and
+# re-issued by `vpn-client maintain` from a weekly timer.
+NEW_CA=0
 if [[ ! -s "$EASYRSA_PKI/ca.crt" ]]; then
   ersa init-pki
   ersa --req-cn="$SERVER_HOSTNAME VPN CA" build-ca nopass
+  NEW_CA=1
   ok "VPN CA created (key stays in $EASYRSA_PKI/private, root only)."
 fi
 chmod 700 "$EASYRSA_PKI"
-[[ -s "$EASYRSA_PKI/issued/server.crt" ]] || ersa build-server-full server nopass
-[[ -s "$EASYRSA_PKI/issued/openbao.crt" ]] || \
-  ersa --subject-alt-name="IP:$VPN_IP,DNS:openbao.vpn" build-server-full openbao nopass
 install -d -m 755 "$SRV"
-install -m 0644 "$EASYRSA_PKI/ca.crt"              "$SRV/ca.crt"
-install -m 0644 "$EASYRSA_PKI/issued/server.crt"   "$SRV/server.crt"
-install -m 0600 "$EASYRSA_PKI/private/server.key"  "$SRV/server.key"
+install -m 0644 "$EASYRSA_PKI/ca.crt" "$SRV/ca.crt"
 [[ -s "$SRV/tls-crypt.key" ]] || { openvpn --genkey secret "$SRV/tls-crypt.key"; chmod 600 "$SRV/tls-crypt.key"; }
-[[ -s "$EASYRSA_PKI/crl.pem" ]] || ersa gen-crl
-install -m 0644 "$EASYRSA_PKI/crl.pem" "$SRV/crl.pem"
 
 write_file /etc/openvpn/vpn.env 0600 <<CONF || (( $? == 1 ))
+SKILL_DIR="$SKILL_DIR"
 VPN_PUBLIC_HOST="$VPN_PUBLIC_HOST"
 VPN_PORT="$VPN_PORT"
 VPN_PROTO="$VPN_PROTO"
+VPN_IP="$VPN_IP"
+VPN_OPENBAO="${VPN_OPENBAO:-yes}"
 CONF
 install -m 0750 "$SKILL_DIR/scripts/vpn-client.sh" /usr/local/sbin/vpn-client
+/usr/local/sbin/vpn-client maintain   # CRL + server/OpenBao certificates (issued if missing)
+(( NEW_CA == 0 )) || /usr/local/sbin/vpn-client backup   # to Bitwarden SM when enabled
 
 # --- Server ------------------------------------------------------------------------------------------
 CHANGED=0
@@ -82,31 +85,31 @@ fi
 sleep 2; systemctl is-active --quiet openvpn-server@server || die "OpenVPN did not start: journalctl -u openvpn-server@server"
 ok "OpenVPN listening on $VPN_PROTO/$VPN_PORT, server address $VPN_IP"
 
-# Keep the revocation list fresh (it expires after EASYRSA_CRL_DAYS).
-write_file /etc/systemd/system/vpn-crl.service 0644 <<'CONF' || (( $? == 1 ))
+# Weekly: re-sign the revocation list (valid 180 days) and renew the 90-day server and OpenBao
+# certificates once fewer than 60 days remain, i.e. about every 30 days. A renewal restarts
+# OpenVPN; connected devices reconnect by themselves within seconds.
+write_file /etc/systemd/system/vpn-maintain.service 0644 <<'CONF' || (( $? == 1 ))
 [Unit]
-Description=Re-sign the OpenVPN revocation list
+Description=OpenVPN PKI maintenance (CRL, server and OpenBao TLS certificates)
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/vpn-client refresh-crl
+ExecStart=/usr/local/sbin/vpn-client maintain
 CONF
-write_file /etc/systemd/system/vpn-crl.timer 0644 <<'CONF' || (( $? == 1 ))
+write_file /etc/systemd/system/vpn-maintain.timer 0644 <<'CONF' || (( $? == 1 ))
 [Unit]
-Description=Monthly OpenVPN CRL refresh
+Description=Weekly OpenVPN PKI maintenance
 [Timer]
-OnCalendar=monthly
+OnCalendar=Sun *-*-* 04:30:00
+RandomizedDelaySec=30m
 Persistent=true
 [Install]
 WantedBy=timers.target
 CONF
 systemctl daemon-reload
-systemctl enable --now vpn-crl.timer
+systemctl enable --now vpn-maintain.timer
 
 # --- OpenBao over the tunnel (TLS by stunnel) ---------------------------------------------------
 if [[ "${VPN_OPENBAO:-yes}" == yes ]]; then
-  install -d -m 750 -o root -g stunnel4 /etc/stunnel/openbao
-  install -m 0644 "$EASYRSA_PKI/issued/openbao.crt" /etc/stunnel/openbao/cert.pem
-  install -m 0640 -g stunnel4 "$EASYRSA_PKI/private/openbao.key" /etc/stunnel/openbao/key.pem
   write_file /etc/stunnel/openbao.conf 0644 <<'CONF' && CHANGED=1 || (( $? == 1 ))
 ; Managed by ovh-vps-setup (72-vpn.sh). TLS front for OpenBao, reachable through the VPN only
 ; (UFW opens 8443 on tun0 only).
@@ -133,6 +136,6 @@ fi
 # SSH over the tunnel uses the existing SSH_PORT rule. Nothing else is open on tun0 (deny in).
 ufw allow "$VPN_PORT/$VPN_PROTO" comment 'OpenVPN'
 
-if ! awk -F'\t' '$1=="V" && $6!~/CN=(server|openbao)$/' "$EASYRSA_PKI/index.txt" | grep -q .; then
+if ! awk -F'\t' '$1=="V"' "$EASYRSA_PKI/index.txt" | grep -q .; then
   info "No device yet. Create one profile per device:  vpn-client add laptop"
 fi
