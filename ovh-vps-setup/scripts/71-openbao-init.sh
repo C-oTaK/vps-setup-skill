@@ -20,10 +20,11 @@ else
 fi
 
 sleep 3   # auto-unseal happens on its own right after init
-while docker exec openbao bao status -format=json | jq -e '.sealed' >/dev/null; do
+while [[ "$(bao_sealed)" == true ]]; do
   read -rsp "Unseal key (input hidden): " k; echo
   docker exec openbao bao operator unseal "$k" >/dev/null || warn "Rejected key"
 done
+[[ "$(bao_sealed)" == false ]] || die "OpenBao is not unsealed."
 ok "Unsealed"
 
 read -rsp "Root token (input hidden): " BAO_TOKEN; echo; export BAO_TOKEN

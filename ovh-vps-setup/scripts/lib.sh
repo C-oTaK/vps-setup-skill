@@ -37,5 +37,15 @@ write_file() { # path mode content(stdin)
   rm -f "$tmp"; info "wrote $path"; return 0
 }
 
+# Prints "true" or "false". `bao status` exits 2 when sealed but still prints JSON, so its exit
+# code is ignored and the JSON is checked instead; anything else (container down) is an error.
+bao_sealed() {
+  local out s
+  out="$(docker exec openbao bao status -format=json 2>/dev/null || true)"
+  s="$(jq -r '.sealed | if type == "boolean" then tostring else empty end' <<<"$out" 2>/dev/null || true)"
+  [[ -n "$s" ]] || { echo "Cannot read OpenBao status (is the openbao container running?)" >&2; return 2; }
+  echo "$s"
+}
+
 apt_install() { DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$@"; }
 as_user() { local u="$1"; shift; sudo -u "$u" -H bash -lc "$*"; }
