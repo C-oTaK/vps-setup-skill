@@ -25,10 +25,15 @@ if [[ "${OPENBAO_AUTO_UNSEAL:-no}" == yes ]]; then
     KID="$(date -u +%Y%m%d)-1"; KEY="$D/seal/unseal-$KID.key"
     openssl rand -out "$KEY" 32
     chown "$OB_UID:$OB_GID" "$KEY"; chmod 400 "$KEY"
-    warn "New auto-unseal key created. Save this base64 value in your password manager NOW."
-    warn "Without it, no backup can ever be restored:"
-    base64 -w0 "$KEY"; echo
-    read -rp "Saved? Type 'saved': " a; [[ "$a" == saved ]] || warn "Copy it later with: sudo base64 -w0 $KEY"
+    if bws_enabled && ( bws_login ) && base64 -w0 "$KEY" | bws_put "$(bws_key openbao-seal-key)" \
+         "OpenBao static seal key $KID (base64). Needed to restore any backup."; then
+      :   # stored; the key is created only once, so a failure falls through to showing it
+    else
+      warn "New auto-unseal key created. Save this base64 value in your password manager NOW."
+      warn "Without it, no backup can ever be restored:"
+      base64 -w0 "$KEY"; echo
+      read -rp "Saved? Type 'saved': " a; [[ "$a" == saved ]] || warn "Copy it later with: sudo base64 -w0 $KEY"
+    fi
   fi
   KID="$(basename "$KEY" .key)"; KID="${KID#unseal-}"
   HCL+=$'

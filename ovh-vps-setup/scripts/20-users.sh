@@ -49,6 +49,12 @@ install_omz "$CLAUDE_USER" "/home/$CLAUDE_USER"
 CH="/home/$CLAUDE_USER"
 if [[ ! -f "$CH/.ssh/id_ed25519_github" ]]; then
   as_user "$CLAUDE_USER" "ssh-keygen -t ed25519 -N '' -C '$CLAUDE_USER@$SERVER_HOSTNAME github' -f ~/.ssh/id_ed25519_github"
+  if bws_enabled; then
+    bws_login
+    bws_put "$(bws_key github-ssh-key)" "Private SSH key of $CLAUDE_USER for GitHub (~/.ssh/id_ed25519_github)" \
+      < "$CH/.ssh/id_ed25519_github" \
+      || warn "Not stored in Bitwarden SM. The key stays in $CH/.ssh/id_ed25519_github; a new one can be made any time."
+  fi
 fi
 write_file "$CH/.ssh/config" 0600 <<CONF || (( $? == 1 ))
 Host github.com

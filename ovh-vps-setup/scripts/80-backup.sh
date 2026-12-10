@@ -37,5 +37,11 @@ ok "Backup timer enabled: $(systemctl list-timers openbao-backup.timer --no-lege
 if [[ -n "${BACKUP_RCLONE_REMOTE:-}" && ! -s /etc/openbao-backup/rclone.conf ]]; then
   warn "Google Drive not configured yet. See SKILL.md 'Google Drive backup' then run:"
   warn "  sudo rclone config --config /etc/openbao-backup/rclone.conf"
+  bws_enabled && warn "Then re-run 80-backup.sh to store that config (with the crypt passwords) in Bitwarden SM."
+elif [[ -s /etc/openbao-backup/rclone.conf ]] && bws_enabled; then
+  # Holds the Drive token and the crypt passwords (rclone-obscured, i.e. reversible).
+  bws_login
+  bws_put "$(bws_key rclone-conf)" "rclone.conf for the OpenBao offsite backup (Drive token + crypt passwords)." \
+    < /etc/openbao-backup/rclone.conf
 fi
 info "Test now: sudo systemctl start openbao-backup && journalctl -u openbao-backup -n 20"
