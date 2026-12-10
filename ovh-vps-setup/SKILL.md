@@ -23,6 +23,7 @@ in its own Docker Compose stack and gets its secrets from OpenBao.
 | Python | Miniforge (conda-forge only) for `claude`, `dev` env with latest Python |
 | Secrets | OpenBao in Docker, raft storage, auto-unseal (static key) or manual, `127.0.0.1:8200` + internal `secrets` network, KV v2, file audit log |
 | Backup | daily raft snapshot (systemd timer), 14 days local, encrypted copy on Google Drive via rclone crypt |
+| Private access (optional) | self-hosted OpenVPN with its own CA, one profile per device, revocation; OpenBao over the tunnel only, with TLS |
 | Secret escrow (optional) | secrets generated on the server go straight to a Bitwarden Secrets Manager project via `bws`, never printed |
 
 Layout of the skill:
@@ -138,6 +139,7 @@ Either `./scripts/install.sh` as root (already `sudo -i` from step 1), or one at
 | `60-python.sh` | Miniforge for claude |
 | `70-openbao.sh` | starts OpenBao. With auto-unseal it creates the seal key once and prints it in base64 (or stores it in Bitwarden SM): the person saves it in their password manager (needed for any restore). |
 | `71-openbao-init.sh` | interactive: shows 5 keys (recovery keys with auto-unseal, unseal keys otherwise) + root token **once**, or with Bitwarden SM stores them there without showing them (if storing fails it falls back to showing them). The person stores them in a password manager. Never write them to disk, a chat, or a file. |
+| `72-vpn.sh` | only with `VPN_ENABLED=yes`: OpenVPN server, CA and TLS front for OpenBao (see section 7) |
 | `80-backup.sh` | backup timer; then configure Google Drive (below) |
 | `90-audit.sh` | read-only checks; every line should pass |
 
@@ -184,6 +186,49 @@ Rules for every project:
   Never hand out the root token.
 - Python work outside containers: `conda create -n <project> python=3.x`.
 
+### 7. OpenVPN and OpenBao over the VPN (optional, `VPN_ENABLED=yes`)
+Lets the person reach OpenBao (and SSH) from their devices through an encrypted tunnel, with no
+SSH port-forward and no third-party service. Everything is open source and runs on the VPS.
+
+What `72-vpn.sh` sets up:
+- a private CA with easy-rsa (ECDSA P-384) in `/etc/openvpn/pki`, root only;
+- OpenVPN on `VPN_PROTO`/`VPN_PORT` (UDP 1194 by default): tls-crypt (unauthenticated packets are
+  dropped before any TLS), TLS 1.2+, AES-256-GCM or ChaCha20, client certificates checked against
+  a revocation list on every connect, refreshed monthly by a timer;
+- a split tunnel: devices only route the VPN subnet through it, and the server does no routing or
+  NAT, so the VPN reaches this server and nothing else;
+- OpenBao stays bound to `127.0.0.1:8200`. stunnel serves it with TLS on port 8443, and UFW opens
+  that port **on the tunnel interface only**. Its certificate comes from the same CA, valid for
+  `10.8.0.1` and `openbao.vpn`.
+
+If OVH's Edge Network Firewall is on, allow `VPN_PROTO`/`VPN_PORT` there too.
+
+Devices: one profile per device, so a lost device can be cut off alone.
+```bash
+vpn-client add laptop        # writes /root/vpn-clients/laptop.ovpn (holds that device's key)
+scp -P <SSH_PORT> root@<ip>:/root/vpn-clients/laptop.ovpn .     # from the laptop
+shred -u /root/vpn-clients/laptop.ovpn                          # then on the server
+vpn-client list
+vpn-client revoke laptop     # lost or retired device
+```
+Import the `.ovpn` in any OpenVPN client: OpenVPN Connect, the `openvpn` package, NetworkManager,
+Tunnelblick or OpenVPN for Android. Treat the file like a private key (password manager or an
+encrypted disk). Client certificates are valid 825 days; issue a new profile before then.
+
+Using OpenBao through the tunnel, from the laptop:
+```bash
+scp -P <SSH_PORT> root@<ip>:/etc/openvpn/server/ca.crt ~/.config/vps-vpn-ca.crt
+export BAO_ADDR=https://10.8.0.1:8443 BAO_CACERT=~/.config/vps-vpn-ca.crt
+bao login
+```
+For the web UI at `https://10.8.0.1:8443/ui`, import that `ca.crt` as a trusted authority in the
+browser (or accept the warning after checking the fingerprint). SSH also works through the tunnel:
+`ssh -p <SSH_PORT> root@10.8.0.1`.
+
+Turning it off: `VPN_ENABLED=no` stops nothing by itself; run
+`systemctl disable --now openvpn-server@server stunnel@openbao vpn-crl.timer`,
+`ufw delete allow <VPN_PORT>/<VPN_PROTO>` and `ufw delete allow in on tun0 to any port 8443 proto tcp`.
+
 ## Security notes to tell the person
 - `claude` needs no sudo: cloning into its home and `docker compose` (docker group) cover the work.
   Docker group membership is root-equivalent, so this stops accidents but is not a hard boundary.
@@ -193,7 +238,13 @@ Rules for every project:
 - Docker ignores UFW for published ports. The `"ip": "127.0.0.1"` default plus the audit check is what
   keeps containers private; `0.0.0.0:` publishes are flagged.
 - OpenBao listens without TLS because it is reachable only from the host and an internal network.
-  Use `ssh -p <port> -L 8200:127.0.0.1:8200 root@<ip>` to open the UI at http://localhost:8200.
+  Use `ssh -p <port> -L 8200:127.0.0.1:8200 root@<ip>` to open the UI at http://localhost:8200,
+  or, with the VPN on, `https://10.8.0.1:8443` (TLS by stunnel, certificate from the VPN CA).
+- OpenVPN adds one internet-facing service (`VPN_PORT`). tls-crypt makes it silent to anyone
+  without a valid profile, and unattended security upgrades keep the package patched. The VPN only
+  replaces the SSH tunnel: OpenBao still needs a token. A device profile is a key: revoke it as
+  soon as a device is lost. The CA key has no passphrase so the revocation list can renew itself;
+  it is readable by root only, like the OpenBao seal key.
 - After `71-openbao-init.sh`, create a personal auth method (userpass) and revoke the root token.
 - Bitwarden SM: the access token is never on a command line, in a file in the repo, or in
   `config.env`. Scope the machine account to the one project and give the token an expiry. `bws`
