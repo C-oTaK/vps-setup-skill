@@ -7,7 +7,8 @@
 #   vps-setup status          which steps are done, which are next
 #   vps-setup check [flags]   the read-only prepare check (prepare-check.sh) on this server
 #   vps-setup rerun <step>    run one step again (e.g. after changing a setting), even if done
-#   vps-setup skip <step>     mark a step done without running it (steps you did by hand)
+#   vps-setup skip <step>     mark a step done without running it (steps you did by hand);
+#                             "skip all" for a server installed by hand before vps-setup existed
 #   vps-setup reset <step>    forget that a step is done, so the next run does it again
 #
 #   --no-reboot               stop instead of rebooting when 10-base needs a reboot
@@ -106,8 +107,12 @@ case "${1:-run}" in
   status) cmd_status ;;
   check)  shift; exec bash "$SCRIPTS/prepare-check.sh" --config "$SKILL_DIR/config.env" "$@" ;;
   rerun)  step_ok "${2:-}"; load_config; run_step "$2" ;;
-  skip)   step_ok "${2:-}"; mark_done "$2" skip; ok "$2 marked done (skipped)." ;;
+  skip)
+    if [[ "${2:-}" == all ]]; then   # a server installed by hand, before vps-setup existed
+      for s in "${STEPS[@]}"; do is_done "$s" || mark_done "$s" skip; done
+      install_cmd; motd_off; ok "Every step marked done (skipped). 'sudo vps-setup rerun <step>' still runs one."
+    else step_ok "${2:-}"; mark_done "$2" skip; ok "$2 marked done (skipped)."; fi ;;
   reset)  step_ok "${2:-}"; rm -f "$STATE/$2.done"; ok "$2 will run again at the next 'vps-setup'." ;;
-  -h|--help) sed -n '2,16p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  -h|--help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$SELF" ;;
   *) die "Unknown command '$1' (see: vps-setup --help)" ;;
 esac

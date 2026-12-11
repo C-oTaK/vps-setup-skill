@@ -175,7 +175,7 @@ works: it calls `vps-setup.sh`.)
 | `vps-setup status` | shows done and next steps (works without sudo) |
 | `sudo vps-setup check` | runs `prepare-check.sh` with this server's `config.env` |
 | `sudo vps-setup rerun <step>` | runs one step again, even if done |
-| `sudo vps-setup skip <step>` | marks a step done without running it (steps done by hand, e.g. on a server installed before `vps-setup` existed) |
+| `sudo vps-setup skip <step>` | marks a step done without running it (steps done by hand). `skip all` marks every step done, for a server installed by hand before `vps-setup` existed: nothing runs, and `rerun <step>` still works later |
 | `sudo vps-setup reset <step>` | forgets that a step is done, so the next run does it again |
 
 Running a step script by hand still works, but it does not update the progress. The steps:
@@ -195,7 +195,7 @@ Running a step script by hand still works, but it does not update the progress. 
 | `73-openbao-domain.sh` | only with `OPENBAO_DOMAIN` set: Let's Encrypt certificate for OpenBao on the VPN (see section 8) |
 | `80-backup.sh` | backup timer; then configure Google Drive (below) |
 | `90-audit.sh` | read-only checks; every line should pass |
-| `95-openbao-admin.sh` | your own OpenBao login (userpass) with an `admin` policy, named `OPENBAO_ADMIN_USER` or else `ADMIN_USER`. The password is typed twice at a hidden prompt (16+ characters); the person saves it in the password manager. It tests the login, then revokes every root token. Options: `--keep-root`, `--new-password`. A new root token can be made later with 3 of the 5 keys: `bao operator generate-root`. With Bitwarden SM it also removes the dead root token from there. |
+| `95-openbao-admin.sh` | your own OpenBao login (userpass) with an `admin` policy, named `OPENBAO_ADMIN_USER` or else `ADMIN_USER`. The password is typed twice at a hidden prompt (16+ characters); the person saves it in the password manager. It tests the login, then revokes every root token. Options: `--keep-root`, `--new-password`. A new root token can be made later with 3 of the 5 keys: `bao operator generate-root`. With Bitwarden SM it also removes the dead root token from there. Without the 2-hour setup token it asks for the root token; an empty answer skips the step (admin login already made by hand). |
 | `99-finish.sh` | clean-up: deletes `config.env` after verifying the import (`vps-config forget-file`); removes the Bitwarden token from RAM unless `BWS_KEEP_TOKEN=yes` (the person still revokes it in Bitwarden); revokes the setup token; deletes OVH's `ubuntu` account, but only once a login as `ADMIN_USER` is proven (run via sudo from it, or a key login in the SSH log since `30-ssh`) and no `ubuntu` session is open. Otherwise it says how to finish later: `sudo vps-setup rerun 99-finish`. Then it runs `90-audit` and reminds about a pending reboot. |
 
 After step 30, log in as `ADMIN_USER` on `SSH_PORT` and become root with `sudo -i` (all scripts and

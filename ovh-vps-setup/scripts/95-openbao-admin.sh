@@ -18,7 +18,18 @@ NAME="${OPENBAO_ADMIN_USER:-${ADMIN_USER:-admin}}"
 [[ "$NAME" =~ ^[a-z][a-z0-9._-]{0,63}$ ]] || die "OPENBAO_ADMIN_USER must be lowercase letters, digits, '.', '_' or '-'."
 [[ "$(bao_sealed)" == false ]] || die "OpenBao is sealed: unseal it first (bao-unseal)."
 
-ob_admin   # setup token from 71-openbao-init.sh (2 h), or asks for the root token (hidden)
+# Admin token: the 2-hour setup token from 71-openbao-init.sh, else the root token typed here.
+# A server where this was already done by hand has neither: an empty answer skips the step.
+if [[ -s "$OB_SETUP_TOKEN" ]] && BAO_TOKEN="$(<"$OB_SETUP_TOKEN")" ob - token lookup </dev/null >/dev/null 2>&1; then
+  BAO_TOKEN="$(<"$OB_SETUP_TOKEN")"
+else
+  info "No setup token (it lasts 2 h after 71-openbao-init.sh)."
+  read -rsp "OpenBao root token (hidden; just Enter if you already have your own admin login and revoked root): " BAO_TOKEN </dev/tty
+  echo >/dev/tty
+  if [[ -z "$BAO_TOKEN" ]]; then ok "Skipped: your own OpenBao admin login already exists."; exit 0; fi
+fi
+export BAO_TOKEN
+ob - token lookup </dev/null >/dev/null 2>&1 || die "That OpenBao token does not work."
 
 # --- userpass + admin policy -------------------------------------------------------------------------
 ob - auth list -format=json </dev/null | jq -e '."userpass/"' >/dev/null \
