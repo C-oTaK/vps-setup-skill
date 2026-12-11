@@ -175,6 +175,20 @@ Snapshots are a few KB to a few MB, so Drive's free 15 GB is plenty. On a headle
    shreds it. Each backup run fetches it into RAM and writes back rclone's refreshed Drive token.
 4. `systemctl start openbao-backup && journalctl -u openbao-backup -n 20`
 
+Two remotes are needed: `gdrive` alone is not enough. The backup writes to `BACKUP_RCLONE_REMOTE`
+(`gdrive-crypt:openbao` by default), so without the crypt remote it fails with
+`didn't find section in config file`; `80-backup.sh` now refuses to import a config without it.
+
+To change the rclone config after the import (it is no longer on disk), fetch it back into RAM
+with the backup job's token, edit it, and re-run `80-backup.sh`:
+```bash
+install -d -m 700 /run/vps-setup
+BAO_TOKEN="$(cat /etc/vps-setup/tokens/backup)" BAO_ADDR=http://127.0.0.1:8200 \
+  docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao kv get -mount=vps-setup-skill -field=rclone_conf config/backup \
+  | (umask 077; cat > /run/vps-setup/rclone.conf)
+rclone config --config /run/vps-setup/rclone.conf
+```
+
 What is needed to restore: a snapshot + the seal key (auto-unseal) or 3 unseal keys (manual), from
 the password manager, + the crypt passwords if it comes from Drive. The seal key is never part of
 the backup. Restore drill (do it once):

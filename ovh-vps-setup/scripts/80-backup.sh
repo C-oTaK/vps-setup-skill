@@ -39,6 +39,13 @@ ok "Backup timer enabled: $(systemctl list-timers openbao-backup.timer --no-lege
 NEW_RCONF=/run/vps-setup/rclone.conf
 [[ -s "$NEW_RCONF" || ! -s /etc/openbao-backup/rclone.conf ]] || NEW_RCONF=/etc/openbao-backup/rclone.conf  # earlier versions
 if [[ -s "$NEW_RCONF" ]]; then
+  # The backup writes to BACKUP_RCLONE_REMOTE (a crypt remote over the Drive one): both must exist.
+  if [[ -n "${BACKUP_RCLONE_REMOTE:-}" ]]; then
+    rname="${BACKUP_RCLONE_REMOTE%%:*}"
+    grep -qxF "[$rname]" "$NEW_RCONF" || die "$NEW_RCONF has no remote [$rname] (BACKUP_RCLONE_REMOTE=$BACKUP_RCLONE_REMOTE). Add it with: rclone config --config $NEW_RCONF (SKILL.md section 4), then re-run 80-backup.sh. File kept."
+    grep -A3 -xF "[$rname]" "$NEW_RCONF" | grep -qx 'type = crypt' \
+      || warn "Remote [$rname] is not of type crypt: the snapshots would go to Drive unencrypted."
+  fi
   jq -Rs '{rclone_conf: .}' < "$NEW_RCONF" | ob_put backup
   [[ "$(ob_get backup rclone_conf)" == "$(<"$NEW_RCONF")" ]] || die "rclone config read back from OpenBao differs; file kept."
   if bws_enabled; then
