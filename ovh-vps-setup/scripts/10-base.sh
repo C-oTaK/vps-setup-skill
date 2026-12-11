@@ -83,12 +83,12 @@ CONF
 sysctl --system >/dev/null
 
 # Journal: capped so logs never fill the disk (the default allows up to 4 GB). Compressed, so
-# 500M is still months of history.
+# 1G is many months of history.
 JCHANGED=0
 write_file /etc/systemd/journald.conf.d/90-vps-setup.conf 0644 <<CONF && JCHANGED=1 || (( $? == 1 ))
 [Journal]
 Compress=yes
-SystemMaxUse=${JOURNAL_MAX_USE:-500M}
+SystemMaxUse=${JOURNAL_MAX_USE:-1G}
 CONF
 (( JCHANGED == 0 )) || systemctl restart systemd-journald
 

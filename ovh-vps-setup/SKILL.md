@@ -282,7 +282,7 @@ VPN**: the name points to the VPN address and no port is opened on the internet.
    the hidden prompts of `73-openbao-domain.sh`; never in the chat. They are kept in OpenBao
    (`vps-setup-skill/config/certbot`) and Bitwarden SM when enabled; certbot gets them in RAM
    (`/run/vps-setup/ovh.ini`) only during a renewal, through its pre/post hooks.
-3. `config.env`: `OPENBAO_DOMAIN="bao.example.com"` (optional `LE_EMAIL` for expiry mails), then
+3. `config.env`: `OPENBAO_DOMAIN="bao.example.com"`, then
    run `73-openbao-domain.sh`. It gets the certificate, installs it for stunnel and checks a renewal
    dry run. `certbot.timer` renews it; its deploy hook restarts stunnel.
 

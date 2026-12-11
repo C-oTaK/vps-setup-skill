@@ -91,9 +91,9 @@ CONF
 # --- Certificate --------------------------------------------------------------------------------------
 if [[ ! -s "/etc/letsencrypt/live/$OPENBAO_DOMAIN/fullchain.pem" ]]; then
   /etc/letsencrypt/renewal-hooks/pre/10-ovh-ini
-  email=(--register-unsafely-without-email)
-  [[ -z "${LE_EMAIL:-}" ]] || email=(-m "$LE_EMAIL")
-  certbot certonly --non-interactive --agree-tos "${email[@]}" \
+  # No account email: Let's Encrypt stopped expiry mails in June 2025; with Discord alerts on,
+  # vps-notify reports renewals and certbot failures. A LE_EMAIL in an older config.env is ignored.
+  certbot certonly --non-interactive --agree-tos --register-unsafely-without-email \
     --authenticator dns-ovh --dns-ovh-credentials "$INI" --dns-ovh-propagation-seconds 60 \
     --key-type ecdsa -d "$OPENBAO_DOMAIN" --deploy-hook /usr/local/sbin/openbao-tls-deploy \
     || { /etc/letsencrypt/renewal-hooks/post/10-ovh-ini; die "certbot failed. Check the OVH API rights (SKILL.md section 8) and /var/log/letsencrypt/letsencrypt.log."; }
