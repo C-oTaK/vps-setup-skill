@@ -20,7 +20,7 @@ SCRIPTS="$(dirname "$SELF")"
 # shellcheck source=lib.sh
 source "$SCRIPTS/lib.sh"
 
-STEPS=(00-preflight 10-base 15-bws 20-users 30-ssh 40-firewall 50-docker 60-python 70-openbao
+STEPS=(00-preflight 10-base 12-collect 15-bws 20-users 30-ssh 40-firewall 50-docker 60-python 70-openbao
        71-openbao-init 72-vpn 73-openbao-domain 80-backup 85-notify 95-openbao-admin 99-finish)
 STATE=/var/lib/vps-setup/steps
 MOTD=/etc/update-motd.d/99-vps-setup
@@ -81,6 +81,12 @@ cmd_run() {
   load_config
   install_cmd
   if ! next_step >/dev/null; then ok "Every step is done. 'vps-setup status' lists them."; return 0; fi
+  # A finished install that a newer version added steps to: run them only on request.
+  if is_done 99-finish; then
+    ok "The install is finished. Steps added since: $(for s in "${STEPS[@]}"; do is_done "$s" || printf '%s ' "$s"; done)"
+    info "Run one with 'sudo vps-setup rerun <step>', or mark them done with 'sudo vps-setup skip all'."
+    return 0
+  fi
   motd_on
   for s in "${STEPS[@]}"; do
     is_done "$s" && continue

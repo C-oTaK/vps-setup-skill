@@ -117,21 +117,21 @@ Add `--ubuntu 24.04` if you chose 24.04.
 
 ## 5. Domain and DNS (only with `OPENBAO_DOMAIN`)
 
-The domain gives OpenBao a name on the VPN. You add one A record at OVH.
+The domain gives OpenBao a name on the VPN. There is nothing to create by hand: the install
+creates the A record itself, with the OVH keys from step 6.
 
 - In `config.env`, write the full name, for example `vault.example.com`.
-- In the OVH control panel, in the "sub-domain" field, type **only** `vault`. Typing the full name
-  creates `vault.example.com.example.com` (this happened in the first run).
-- The target is the **VPN address** `10.8.0.1`, not the VPS public IP.
+- The record's target is the **VPN address** `10.8.0.1`, not the VPS public IP.
+- If you ever create it by hand, type **only** `vault` in the "sub-domain" field. Typing the full
+  name creates `vault.example.com.example.com` (this happened in the first run).
 
 Your resolver may cache the old answer, and some routers ("DNS rebinding protection", Pi-hole)
 hide private addresses. So the check asks the zone's own name server. Trust that answer. On one
 device, a hosts-file line also works.
 
-A coming release will create this record itself through the OVH API. This step will then be
-"nothing to do".
-
-**Check it:** `./scripts/prepare-check.sh` shows `[PASS] <domain> -> 10.8.0.1 on the zone's own server`.
+**Check it:** before the install this may show a `[WARN]` because the record does not exist yet:
+that is fine. After the install, `./scripts/prepare-check.sh` shows
+`[PASS] <domain> -> 10.8.0.1 on the zone's own server`.
 
 ## 6. OVH API keys (only with `OPENBAO_DOMAIN`)
 
@@ -185,10 +185,10 @@ Google shows "Google hasn't verified this app". That is expected for your own ap
 Advanced > Go to `<app name>`, then accept. rclone prints a token on one line, `{...}`. Save it in
 your password manager. Never paste it in chat.
 
-**Crypt passwords.** Today you create them during `rclone config` on the VPS (SKILL.md section 4).
-Save both in your password manager at once and never type them into a chat (one leaked in the
-first run). A coming release will generate them on the server and store them in OpenBao and
-Bitwarden without showing them.
+**Crypt passwords.** You do not create them. The install generates two random ones on the server
+and builds the rclone config itself. With Bitwarden they are stored there. Without it, they are
+shown once in your terminal during the secrets session (see step 10): save them in your password
+manager then, and type `saved`. Never type them into a chat (one leaked in the first run).
 
 **Check it:** it asks for the client ID, the secret and the token, then lists your Drive with them.
 
@@ -231,3 +231,9 @@ you turned on, and the VPS.
 
 All `[PASS]` means you are ready. Read any `[WARN]` lines: they do not stop the install, but they
 are worth understanding. Then continue with SKILL.md, section 1.
+
+**What happens next.** The install asks for all your secrets in one session (`12-collect`), right
+after the first reboot, in your own terminal. Have your password manager open: you will type the
+sudo password, the OpenBao admin password, the OVH keys, the Discord webhooks, the Google values
+and the Bitwarden token (only for the features you turned on), and you may save new passwords
+there.

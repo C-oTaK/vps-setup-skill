@@ -35,6 +35,7 @@ gives private, TLS-protected access to OpenBao.
 | Area | Component | What you get | Script | |
 |---|---|---|---|---|
 | System | Base | Updates, swap, timezone, automatic security updates | `10-base` | ✅ |
+| Secrets | Secrets session | Every secret typed once, checked, kept in RAM until used | `12-collect` | ✅ |
 | Access | Users | Admin login (sudo with password), `claude` without sudo, no root over SSH | `20-users` | ✅ |
 | Access | Shell | zsh + oh-my-zsh (agnoster) for every account | `20-users` | ✅ |
 | Access | SSH | Keys only, custom port, modern ciphers, safe two-phase switch | `30-ssh` | ✅ |
@@ -46,7 +47,7 @@ gives private, TLS-protected access to OpenBao.
 | Backups | Snapshots | Daily OpenBao snapshots, optional encrypted copy to Google Drive (rclone) | `80-backup` | ✅ |
 | Secrets | Bitwarden SM | Generated secrets stored in Bitwarden | `15-bws` | Optional |
 | Network | OpenVPN | Self-hosted VPN, own PKI, per-device certificates | `72-vpn` | Optional |
-| Network | Domain + TLS | Let's Encrypt for OpenBao via OVH DNS | `73-openbao-domain` | Optional |
+| Network | Domain + TLS | Let's Encrypt for OpenBao via OVH DNS; the DNS record is created automatically | `73-openbao-domain` | Optional |
 | Alerts | Discord | Errors, warnings, daily health check, success messages | `85-notify` | Optional |
 | Checks | Prepare | Guided preparation and a read-only check of config, downloads, DNS, OVH keys, Drive, Discord | `prepare-check` | ✅ |
 | System | Finish | Clean-up: config file, setup tokens, OVH's ubuntu account, final audit | `99-finish` | ✅ |

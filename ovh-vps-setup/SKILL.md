@@ -166,8 +166,14 @@ works: it calls `vps-setup.sh`.)
   `sudo vps-setup` again. With `--no-reboot` it stops instead of rebooting.
 - Optional steps whose feature is off (`15-bws`, `72-vpn`, `73-openbao-domain`, `85-notify`) still
   count as done. After turning a feature on later, run `sudo vps-setup rerun <step>`.
-- For now the `30-ssh` second-terminal test and the secrets prompts are still interactive. A
-  coming release collects the secrets in one session up front.
+- Right after `10-base` (and its reboot), `12-collect` is the one secrets session: the person types
+  every secret once, at hidden prompts, in their own terminal (never through Claude). Steps run on
+  their own still prompt as before.
+- Still interactive for now: the `30-ssh` second-terminal test and, without Bitwarden SM, the
+  OpenBao seal key (`70`) and init keys (`71`), shown once. A coming release (the bootstrap from
+  the person's computer) covers the SSH test.
+- A finished install that gains new steps in a later version does not run them by itself: use
+  `sudo vps-setup rerun <step>`.
 
 | Command | What it does |
 |---|---|
@@ -183,6 +189,7 @@ Running a step script by hand still works, but it does not update the progress. 
 | Step | Notes |
 |---|---|
 | `10-base.sh` | updates, packages, hostname (`SERVER_HOSTNAME`, kept across reboots; empty keeps OVH's `vps-xxxxxxxx`), swap, auto-updates, sysctl, journal cap (`JOURNAL_MAX_USE`), unused services off (`TRIM_SERVICES`) |
+| `12-collect.sh` | **the one secrets session.** Refuses to run without a terminal: the person runs `sudo vps-setup` in their own terminal, never through Claude. Asks once, at hidden prompts, only for features that are on and only what is still missing: `ADMIN_USER` sudo password (twice, 12+ characters), Bitwarden SM token (`BWS_ENABLED`), OpenBao admin password (twice, 16+), OVH API keys (`OPENBAO_DOMAIN`; checked on the spot: rights read back from OVH and the zone must be in the account, it asks again if not), Discord webhooks (`NOTIFY_ENABLED`; checked to exist, nothing is posted), Google OAuth client ID + secret + `rclone authorize` token (`BACKUP_RCLONE_REMOTE`; tested by listing Drive). For Drive it builds the rclone config itself (see section 4). Everything is kept in RAM (`/run/vps-setup/collect`, root only, gone at reboot); each later step uses and shreds its value and `99-finish` shreds anything left. |
 | `15-bws.sh` | only with `BWS_ENABLED=yes`: installs a pinned, checksum-verified `bws`, asks for the access token (hidden) and checks it can reach the project |
 | `20-users.sh` | creates your login (`ADMIN_USER`) with sudo and asks for its sudo password (hidden; save it in the password manager), creates claude, key for root, oh-my-zsh for all three, prints the claude GitHub public key |
 | `30-ssh.sh` | **lockout risk.** Phase 1 listens on 22 and `SSH_PORT`, root still allowed. The person must log in from a second terminal with `ssh -p <port> <ADMIN_USER>@<ip>` (and run `sudo -v` there) and `ssh -p <port> claude@<ip>` before typing yes; phase 2 then closes 22 and refuses root logins (`ROOT_SSH_LOGIN=no`). Keep the first session open until a fresh login works. |
@@ -192,7 +199,7 @@ Running a step script by hand still works, but it does not update the progress. 
 | `70-openbao.sh` | starts OpenBao. With auto-unseal it creates the seal key once and prints it in base64 (or stores it in Bitwarden SM): the person saves it in their password manager (needed for any restore). |
 | `71-openbao-init.sh` | interactive: shows 5 keys (recovery keys with auto-unseal, unseal keys otherwise) + root token **once**, or with Bitwarden SM stores them there without showing them (if storing fails it falls back to showing them). The person stores them in a password manager. Never write them to disk, a chat, or a file. |
 | `72-vpn.sh` | only with `VPN_ENABLED=yes`: OpenVPN server, CA and TLS front for OpenBao (see section 7) |
-| `73-openbao-domain.sh` | only with `OPENBAO_DOMAIN` set: Let's Encrypt certificate for OpenBao on the VPN (see section 8) |
+| `73-openbao-domain.sh` | only with `OPENBAO_DOMAIN` set: creates (or corrects) the DNS A record to the VPN address through the OVH API, then gets the Let's Encrypt certificate for OpenBao on the VPN (see section 8) |
 | `80-backup.sh` | backup timer; then configure Google Drive (below) |
 | `90-audit.sh` | read-only checks; every line should pass |
 | `95-openbao-admin.sh` | your own OpenBao login (userpass) with an `admin` policy, named `OPENBAO_ADMIN_USER` or else `ADMIN_USER`. The password is typed twice at a hidden prompt (16+ characters); the person saves it in the password manager. It tests the login, then revokes every root token. Options: `--keep-root`, `--new-password`. A new root token can be made later with 3 of the 5 keys: `bao operator generate-root`. With Bitwarden SM it also removes the dead root token from there. Without the 2-hour setup token it asks for the root token; an empty answer skips the step (admin login already made by hand). |
@@ -208,7 +215,19 @@ Your computer's `~/.ssh/config`: `Host vps`, `HostName <ip>`, `Port <port>`, `Us
 accepts that it opens every repo of the account. Test: `sudo -iu claude ssh -T git@github.com`.
 
 ### 4. Google Drive backup (rclone crypt)
-Snapshots are a few KB to a few MB, so Drive's free 15 GB is plenty. On a headless server:
+Snapshots are a few KB to a few MB, so Drive's free 15 GB is plenty.
+
+**Automatic path (default).** The person prepares the Google OAuth client and the
+`rclone authorize` token (PREPARE.md, step 7). During `12-collect` they type the client ID, the
+client secret and the token at hidden prompts. The step tests them by listing Drive, then builds
+the rclone config itself: a `gdrive` remote (type `drive`, scope `drive.file`) and the crypt remote
+named by `BACKUP_RCLONE_REMOTE`, over `gdrive:vps-backups`. The two crypt passwords are generated
+on the server, never typed. With Bitwarden SM, `80-backup` stores the config there (secret
+`rclone-conf`). Without it, they are shown ONCE in the person's terminal and the person types
+`saved` after putting them in the password manager. Without them the offsite copy is unreadable.
+Then `80-backup.sh` moves the config into OpenBao and shreds it.
+
+**Doing it by hand / changing it later.** On a headless server:
 1. On your computer (rclone installed): `rclone authorize "drive"` and copy the token it prints.
 2. On the VPS, write the config in RAM: `install -d -m 700 /run/vps-setup && rclone config --config /run/vps-setup/rclone.conf`
    - new remote `gdrive`, type `drive`, scope `drive.file`, answer **No** to auto config, paste the token.
@@ -323,8 +342,13 @@ With a domain at OVH, OpenBao on the VPN gets a normal name and a Let's Encrypt 
 every browser and `bao` trust, e.g. `https://bao.example.com:8443`. It still works **only on the
 VPN**: the name points to the VPN address and no port is opened on the internet.
 
-1. **DNS record**, OVH control panel > Domain names > the zone > DNS zone > Add an entry > `A`:
-   sub-domain `bao`, target **`10.8.0.1`** (the VPN address, not the VPS public IP: the name must
+1. **DNS record.** `73-openbao-domain.sh` creates (or corrects) the `A` record
+   `OPENBAO_DOMAIN` -> the VPN address through the OVH API, with the same keys as step 2. It
+   refreshes the zone and changes nothing else in it. If a stray doubled record
+   `<domain>.<zone>` exists (typed in the sub-domain field by mistake), it warns: the person
+   deletes it by hand. If the API refuses to list records, it falls back to telling the person how
+   to set the record by hand: OVH control panel > Domain names > the zone > DNS zone > Add an
+   entry > `A`: sub-domain `bao`, target **`10.8.0.1`** (the VPN address, not the VPS public IP: the name must
    only lead somewhere through the VPN). Some home routers and DNS filters
    (Pi-hole, "DNS rebinding protection") hide answers with private addresses; if the name does not
    resolve on a device, add `10.8.0.1 bao.example.com` to its hosts file.
@@ -344,7 +368,7 @@ VPN**: the name points to the VPN address and no port is opened on the internet.
    `403 Client Error: Forbidden for url: https://eu.api.ovh.com/1.0/domain/zone/`. OVH cannot add a
    right to existing keys: create new ones, then run `73-openbao-domain.sh --new-keys`, which asks
    for them again and replaces the copies in OpenBao and Bitwarden SM. The person types the application key, application secret and consumer key at
-   the hidden prompts of `73-openbao-domain.sh`; never in the chat. They are kept in OpenBao
+   the hidden prompts of `12-collect` (or of `73-openbao-domain.sh` when run alone); never in the chat. They are kept in OpenBao
    (`vps-setup-skill/config/certbot`) and Bitwarden SM when enabled; certbot gets them in RAM
    (`/run/vps-setup/ovh.ini`) only during a renewal, through its pre/post hooks.
 3. `config.env`: `OPENBAO_DOMAIN="bao.example.com"`, then

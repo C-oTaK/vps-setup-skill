@@ -53,7 +53,8 @@ ask_password() {
 }
 PW=""
 if [[ $exists == no || $NEW_PW == yes ]]; then
-  ask_password
+  if [[ $NEW_PW == no ]] && PW="$(collected openbao_admin_password)"; then :   # from 12-collect.sh
+  else ask_password; fi
   # The password goes to OpenBao on stdin ("password=-"), never on a command line.
   printf '%s' "$PW" | ob - write "auth/userpass/users/$NAME" password=- token_policies=admin \
     token_ttl=8h token_max_ttl=24h >/dev/null || die "Could not create the OpenBao login $NAME."
@@ -67,7 +68,7 @@ fi
 # --- test the login --------------------------------------------------------------------------------
 T="$(printf '%s' "$PW" | ob - write -field=token "auth/userpass/login/$NAME" password=-)" \
   || die "The login '$NAME' does not work with that password. Nothing revoked. Run again with --new-password."
-unset PW
+unset PW; collect_forget openbao_admin_password
 as_admin() { ( BAO_TOKEN="$T"; ob - "$@" ); }
 as_admin token lookup -format=json </dev/null | jq -e '.data.policies | index("admin")' >/dev/null \
   || die "The new login has no admin policy. Nothing revoked."
