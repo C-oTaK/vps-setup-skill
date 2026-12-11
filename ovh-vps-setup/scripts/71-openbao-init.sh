@@ -61,7 +61,10 @@ bao secrets list -format=json | jq -e '."secret/"' >/dev/null || bao secrets ena
 # The audit device is declared in openbao.hcl (OpenBao >= 2.4 refuses to create one through the API).
 # OpenBao applies it on unseal; a SIGHUP picks it up if the config was updated while OpenBao ran.
 if ! bao audit list -format=json | jq -e '."file/"' >/dev/null; then
-  docker kill -s HUP openbao >/dev/null; sleep 3
+  docker kill -s HUP openbao >/dev/null
+  for _ in {1..15}; do   # the reload is asynchronous: give it up to 30 s
+    sleep 2; bao audit list -format=json | jq -e '."file/"' >/dev/null && break
+  done
   bao audit list -format=json | jq -e '."file/"' >/dev/null \
     || die "Audit log not on: check the audit \"file\" block in /opt/openbao/config/openbao.hcl (rerun 70-openbao.sh) and: docker logs openbao"
 fi
