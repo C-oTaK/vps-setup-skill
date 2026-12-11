@@ -21,6 +21,10 @@ if [[ ! -d ~/miniforge3 ]]; then
   bash "$f" -b -p ~/miniforge3
 fi
 ~/miniforge3/bin/conda init zsh bash >/dev/null
+# conda init only edits ~/.zshrc / ~/.bashrc, which non-interactive shells
+# (sudo -u claude -i cmd, ssh host cmd, cron) skip: put condabin on PATH for those too.
+line='\''case ":$PATH:" in *":$HOME/miniforge3/condabin:"*) ;; *) PATH="$HOME/miniforge3/condabin:$PATH" ;; esac'\''
+for rc in ~/.zshenv ~/.profile; do grep -qF "miniforge3/condabin" "$rc" 2>/dev/null || echo "$line" >> "$rc"; done
 ~/miniforge3/bin/conda config --set auto_activate_base false
 ~/miniforge3/bin/conda config --set channel_priority strict
 ~/miniforge3/bin/conda update -y -n base --all -q
