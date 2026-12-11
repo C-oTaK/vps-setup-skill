@@ -147,7 +147,8 @@ ob_admin() {
   if [[ -s "$OB_SETUP_TOKEN" ]]; then BAO_TOKEN="$(<"$OB_SETUP_TOKEN")"
     ob - token lookup >/dev/null 2>&1 || BAO_TOKEN=""
   fi
-  [[ -n "$BAO_TOKEN" ]] || { read -rsp "OpenBao admin token (hidden): " BAO_TOKEN; echo; }
+  # From the terminal: stdin may be a pipe already read (ob_put).
+  [[ -n "$BAO_TOKEN" ]] || { read -rsp "OpenBao admin token (hidden): " BAO_TOKEN </dev/tty; echo; }
   export BAO_TOKEN
   ob - token lookup >/dev/null 2>&1 || die "That OpenBao token does not work."
 }

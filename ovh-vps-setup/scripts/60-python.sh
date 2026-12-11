@@ -25,7 +25,11 @@ fi
 # (sudo -u claude -i cmd, ssh host cmd) skip: put condabin on PATH for those too.
 # Cron reads neither file: cron jobs call ~/miniforge3/bin/conda by its full path.
 line='\''case ":$PATH:" in *":$HOME/miniforge3/condabin:"*) ;; *) PATH="$HOME/miniforge3/condabin:$PATH" ;; esac'\''
-for rc in ~/.zshenv ~/.profile; do grep -qF "miniforge3/condabin" "$rc" 2>/dev/null || echo "$line" >> "$rc"; done
+for rc in ~/.zshenv ~/.profile; do
+  grep -qF "miniforge3/condabin" "$rc" 2>/dev/null && continue
+  [[ ! -s "$rc" || -z "$(tail -c1 "$rc")" ]] || echo >> "$rc"   # last line without a newline
+  echo "$line" >> "$rc"
+done
 ~/miniforge3/bin/conda config --set auto_activate_base false
 ~/miniforge3/bin/conda config --set channel_priority strict
 ~/miniforge3/bin/conda update -y -n base --all -q

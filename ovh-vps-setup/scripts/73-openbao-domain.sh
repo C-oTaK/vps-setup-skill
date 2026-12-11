@@ -12,7 +12,8 @@
 #   - Wrong or too narrow keys (certbot: 403 Forbidden): make new ones, then run this script with
 #     --new-keys to type them again; that replaces the stored ones.
 source "$(dirname "$0")/lib.sh"; require_root; load_config
-NEW_KEYS=no; [[ "${1:-}" == --new-keys ]] && NEW_KEYS=yes
+NEW_KEYS=no
+case "${1:-}" in --new-keys) NEW_KEYS=yes ;; "") ;; *) die "Unknown argument: $1 (only --new-keys)." ;; esac
 [[ -n "${OPENBAO_DOMAIN:-}" ]] || { info "OPENBAO_DOMAIN is empty: skipping."; exit 0; }
 [[ "${VPN_ENABLED:-no}" == yes && "${VPN_OPENBAO:-yes}" == yes ]] \
   || die "OPENBAO_DOMAIN needs VPN_ENABLED=yes and VPN_OPENBAO=yes (OpenBao is only served on the VPN)."
