@@ -50,6 +50,7 @@ gives private, TLS-protected access to OpenBao.
 | Network | Domain + TLS | Let's Encrypt for OpenBao via OVH DNS; the DNS record is created automatically | `73-openbao-domain` | Optional |
 | Alerts | Discord | Errors, warnings, daily health check, success messages | `85-notify` | Optional |
 | Checks | Prepare | Guided preparation and a read-only check of config, downloads, DNS, OVH keys, Drive, Discord | `prepare-check` | ✅ |
+| Access | Bootstrap | From your computer: SSH config, old host keys, deploy key, clone, start | `bootstrap` | ✅ |
 | System | Finish | Clean-up: config file, setup tokens, OVH's ubuntu account, final audit | `99-finish` | ✅ |
 | Checks | Audit | Read-only security report | `90-audit` | ✅ |
 
@@ -63,9 +64,13 @@ you connect from and select it in your terminal (links and steps in SKILL.md, Tr
 
 ## Get it onto the VPS
 
-The VPS clones this repository with git and runs the scripts from a checked-out release tag:
+Run `./ovh-vps-setup/scripts/bootstrap.sh --host <ip>` from your computer, once PREPARE.md is done.
+It sets up your SSH config and the deploy key, clones the right version onto the VPS and starts
+the install. What it does is in step 1 of SKILL.md.
+
+Under the hood, the VPS clones this repository with git and runs the scripts from a checked-out release tag:
 the tag is the version. Updating is `git fetch --tags && git checkout <new tag>`. Step 1 of
-[`SKILL.md`](ovh-vps-setup/SKILL.md#1-clone-the-repository-and-configure) has the commands,
+[`SKILL.md`](ovh-vps-setup/SKILL.md#1-bootstrap-from-your-computer-bootstrapsh) has the commands by hand,
 including the read-only deploy key the VPS needs because the repository is private. Then run
 `sudo bash /opt/vps-setup-skill/ovh-vps-setup/scripts/vps-setup.sh` once; after that, `sudo vps-setup`.
 
