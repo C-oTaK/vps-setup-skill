@@ -43,11 +43,12 @@ usermod -aG docker "$CLAUDE_USER"
 # Shared network that projects join to reach OpenBao (internal: no internet egress through it).
 docker network inspect secrets &>/dev/null || docker network create --internal secrets
 
-# Weekly cleanup of dangling images/build cache.
-write_file /etc/cron.weekly/docker-prune 0755 <<'CONF' || (( $? == 1 ))
-#!/bin/sh
-docker system prune -f --filter "until=168h" >/dev/null 2>&1
-CONF
+# No automatic Docker cleanup: containers and images are only removed by hand. Drop the weekly
+# prune earlier versions installed.
+rm -f /etc/cron.weekly/docker-prune
 
-docker run --rm hello-world >/dev/null && ok "Docker works: $(docker --version)"
+had_hello=0; docker image inspect hello-world &>/dev/null && had_hello=1
+docker run --rm hello-world >/dev/null || die "Docker test container failed: journalctl -u docker"
+ok "Docker works: $(docker --version)"
+(( had_hello )) || docker image rm hello-world >/dev/null || warn "Could not remove the hello-world test image."
 docker compose version
