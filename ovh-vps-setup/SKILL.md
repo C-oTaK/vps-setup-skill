@@ -12,7 +12,7 @@ in its own Docker Compose stack and gets its secrets from OpenBao.
 
 | Layer | Choice |
 |---|---|
-| Users | your login `ADMIN_USER` (key-only SSH, sudo with a password), `root` (no SSH login by default) and `claude` (no sudo, docker group). OVH's `ubuntu` user is locked. |
+| Users | your login `ADMIN_USER` (key-only SSH, sudo with a password), `root` (no SSH login by default) and `claude` (no sudo, docker group). OVH's `ubuntu` user is locked, then deleted by `99-finish.sh`. |
 | Shell | zsh + oh-my-zsh, agnoster theme, plugins git/docker/z |
 | SSH | custom port (two-phase switch), key-only, root refused (`ROOT_SSH_LOGIN=no`), `AllowUsers <you> claude`, MaxAuthTries 3, modern KEX/ciphers, local port-forward only |
 | Firewall | UFW deny-in, SSH rate limited, 80/443 only when `OPEN_WEB_PORTS=yes` |
@@ -32,8 +32,8 @@ Layout of the skill:
 config.env.example      copy to config.env for the first run (imported into OpenBao, then deleted)
 PREPARE.md              step-by-step preparation of keys, DNS, tokens and the VPS, before the install
 scripts/prepare-check.sh  read-only check that all of it is ready (config, downloads, DNS, OVH, Drive, Discord, VPS)
-scripts/install.sh      runs all steps in order
-scripts/00..90-*.sh     one step each, idempotent, can be re-run
+scripts/vps-setup.sh    runs all steps in order and remembers progress (install.sh still works)
+scripts/00..99-*.sh     one step each (incl. 95-openbao-admin, 99-finish), idempotent, can be re-run
 scripts/openbao-backup.sh, bao-unseal.sh   installed onto the server
 templates/openbao/      compose.yaml + openbao.hcl
 templates/project/      compose.yaml starter for a new project
@@ -100,8 +100,9 @@ Renewals run from a timer, without a person at the prompt: they reach Bitwarden 
 token is kept on the server (`BWS_KEEP_TOKEN=yes`); otherwise they log "Not saved to Bitwarden SM"
 and the person can run `vpn-client backup` after `15-bws.sh` when they want a fresh copy.
 
-When setup is done: run `bws-forget` on the server and revoke the access token in Bitwarden
-(machine account > Access tokens), unless they chose to keep it.
+When setup is done: `99-finish.sh` does the `bws-forget` part (removes the token from the server's
+RAM) unless `BWS_KEEP_TOKEN=yes`. The person still revokes the access token in Bitwarden
+(machine account > Access tokens). `bws-forget` also exists as a tool to run by hand.
 
 ### 1. Clone the repository and configure
 The skill lives in a private GitHub repo (`<owner>/vps-setup-skill`), cloned as root into
@@ -149,7 +150,35 @@ vps-config export > /root/config.env && diff ovh-vps-setup/config.env.example /r
 and re-run the steps that changed; every step is idempotent. To roll back, check out the previous tag.
 
 ### 2. Run the steps
-Either `./scripts/install.sh` as root (already `sudo -i` from step 1), or one at a time (preferred the first time):
+The first time, run (as root or with sudo):
+```bash
+sudo bash /opt/vps-setup-skill/ovh-vps-setup/scripts/vps-setup.sh
+```
+It installs itself as `vps-setup`, so afterwards just `sudo vps-setup`. (`scripts/install.sh` still
+works: it calls `vps-setup.sh`.)
+
+- It runs every step that is not done yet, in order, and remembers finished steps in
+  `/var/lib/vps-setup/steps`.
+- If a step stops, fix what it says and run `sudo vps-setup` again. It continues at that step.
+- After `10-base`, if the updates need a reboot, it reboots by itself after 15 seconds. That is
+  before the SSH port changes and before any secret is typed. Until the install is finished, every
+  login shows the banner "vps-setup is not finished". The person logs in the same way and runs
+  `sudo vps-setup` again. With `--no-reboot` it stops instead of rebooting.
+- Optional steps whose feature is off (`15-bws`, `72-vpn`, `73-openbao-domain`, `85-notify`) still
+  count as done. After turning a feature on later, run `sudo vps-setup rerun <step>`.
+- For now the `30-ssh` second-terminal test and the secrets prompts are still interactive. A
+  coming release collects the secrets in one session up front.
+
+| Command | What it does |
+|---|---|
+| `sudo vps-setup` (or `run`) | runs every step not done yet |
+| `vps-setup status` | shows done and next steps (works without sudo) |
+| `sudo vps-setup check` | runs `prepare-check.sh` with this server's `config.env` |
+| `sudo vps-setup rerun <step>` | runs one step again, even if done |
+| `sudo vps-setup skip <step>` | marks a step done without running it (steps done by hand). `skip all` marks every step done, for a server installed by hand before `vps-setup` existed: nothing runs, and `rerun <step>` still works later |
+| `sudo vps-setup reset <step>` | forgets that a step is done, so the next run does it again |
+
+Running a step script by hand still works, but it does not update the progress. The steps:
 
 | Step | Notes |
 |---|---|
@@ -166,9 +195,11 @@ Either `./scripts/install.sh` as root (already `sudo -i` from step 1), or one at
 | `73-openbao-domain.sh` | only with `OPENBAO_DOMAIN` set: Let's Encrypt certificate for OpenBao on the VPN (see section 8) |
 | `80-backup.sh` | backup timer; then configure Google Drive (below) |
 | `90-audit.sh` | read-only checks; every line should pass |
+| `95-openbao-admin.sh` | your own OpenBao login (userpass) with an `admin` policy, named `OPENBAO_ADMIN_USER` or else `ADMIN_USER`. The password is typed twice at a hidden prompt (16+ characters); the person saves it in the password manager. It tests the login, then revokes every root token. Options: `--keep-root`, `--new-password`. A new root token can be made later with 3 of the 5 keys: `bao operator generate-root`. With Bitwarden SM it also removes the dead root token from there. Without the 2-hour setup token it asks for the root token; an empty answer skips the step (admin login already made by hand). |
+| `99-finish.sh` | clean-up: deletes `config.env` after verifying the import (`vps-config forget-file`); removes the Bitwarden token from RAM unless `BWS_KEEP_TOKEN=yes` (the person still revokes it in Bitwarden); revokes the setup token; deletes OVH's `ubuntu` account, but only once a login as `ADMIN_USER` is proven (run via sudo from it, or a key login in the SSH log since `30-ssh`) and no `ubuntu` session is open. Otherwise it says how to finish later: `sudo vps-setup rerun 99-finish`. Then it runs `90-audit` and reminds about a pending reboot. |
 
 After step 30, log in as `ADMIN_USER` on `SSH_PORT` and become root with `sudo -i` (all scripts and
-helpers below run as root). Then remove OVH's default user: `deluser --remove-home ubuntu`.
+helpers below run as root). `99-finish.sh` removes OVH's default user once your login is proven.
 Your computer's `~/.ssh/config`: `Host vps`, `HostName <ip>`, `Port <port>`, `User <ADMIN_USER>`.
 
 ### 3. GitHub access for claude
@@ -276,7 +307,8 @@ Using OpenBao through the tunnel, from your computer:
 ```bash
 scp -P <SSH_PORT> <ADMIN_USER>@<ip>:/etc/openvpn/server/ca.crt ~/.config/vps-vpn-ca.crt
 export BAO_ADDR=https://10.8.0.1:8443 BAO_CACERT=~/.config/vps-vpn-ca.crt
-bao login
+bao login                              # token
+bao login -method=userpass username=<name>   # your own login from 95-openbao-admin
 ```
 For the web UI at `https://10.8.0.1:8443/ui`, import that `ca.crt` as a trusted authority in the
 browser (or accept the warning after checking the fingerprint). SSH also works through the tunnel:
@@ -329,7 +361,7 @@ name, not a way in. Pick a name that says nothing you mind.
 ### 9. Settings and secrets live in OpenBao (no secrets in files)
 `config.env` is only the first-run bootstrap. `71-openbao-init.sh` imports it into OpenBao, and from
 then on every script and timer job reads what it needs from OpenBao at run time. After the install,
-`install.sh` offers to delete `config.env` (`vps-config forget-file` verifies the import first).
+`99-finish.sh` deletes `config.env` (`vps-config forget-file` verifies the import first; it can also be run by hand).
 
 | OpenBao path (KV v2 mount `vps-setup-skill`) | Holds | Read by (job token in `/etc/vps-setup/tokens/`) |
 |---|---|---|
@@ -394,7 +426,7 @@ needs them. Without `DISCORD_INFO_WEBHOOK_URL`, successes are not sent.
   replaces the SSH tunnel: OpenBao still needs a token. A device profile is a key: revoke it as
   soon as a device is lost. The CA key has no passphrase so renewals run unattended; it is kept in
   OpenBao and only in RAM while `vpn-client` signs.
-- After `71-openbao-init.sh`, create a personal auth method (userpass) and revoke the root token.
+- `95-openbao-admin.sh` creates your personal OpenBao login (userpass) and revokes the root token, so the root token is not kept.
 - Bitwarden SM: the access token is never on a command line, in a file in the repo, or in
   `config.env`. Scope the machine account to the one project and give the token an expiry. `bws`
   only accepts a secret's value as an argument, so while each store call runs (about a second)
