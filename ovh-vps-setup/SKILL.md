@@ -264,7 +264,8 @@ every browser and `bao` trust, e.g. `https://bao.example.com:8443`. It still wor
 VPN**: the name points to the VPN address and no port is opened on the internet.
 
 1. **DNS record**, OVH control panel > Domain names > the zone > DNS zone > Add an entry > `A`:
-   sub-domain `bao`, target `10.8.0.1` (the VPN address). Some home routers and DNS filters
+   sub-domain `bao`, target **`10.8.0.1`** (the VPN address, not the VPS public IP: the name must
+   only lead somewhere through the VPN). Some home routers and DNS filters
    (Pi-hole, "DNS rebinding protection") hide answers with private addresses; if the name does not
    resolve on a device, add `10.8.0.1 bao.example.com` to its hosts file.
 2. **OVH API keys** for the DNS-01 challenge, with the smallest rights OVH allows: open
@@ -278,7 +279,11 @@ VPN**: the name points to the VPN address and no port is opened on the internet.
    DELETE  /domain/zone/example.com/*
    ```
    That lets certbot add and remove its temporary TXT record in this one zone and nothing else in
-   the OVH account. The person types the application key, application secret and consumer key at
+   the OVH account. Keep the first line: the certbot-dns-ovh packaged in Ubuntu lists the zones
+   (`GET /domain/zone/`) to find yours, and without it certbot stops with
+   `403 Client Error: Forbidden for url: https://eu.api.ovh.com/1.0/domain/zone/`. OVH cannot add a
+   right to existing keys: create new ones, then run `73-openbao-domain.sh --new-keys`, which asks
+   for them again and replaces the copies in OpenBao and Bitwarden SM. The person types the application key, application secret and consumer key at
    the hidden prompts of `73-openbao-domain.sh`; never in the chat. They are kept in OpenBao
    (`vps-setup-skill/config/certbot`) and Bitwarden SM when enabled; certbot gets them in RAM
    (`/run/vps-setup/ovh.ini`) only during a renewal, through its pre/post hooks.

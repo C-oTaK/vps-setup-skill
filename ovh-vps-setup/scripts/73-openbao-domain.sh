@@ -9,7 +9,10 @@
 #   - The OVH API keys are typed at hidden prompts and kept in OpenBao (vps-setup-skill/config/certbot),
 #     plus Bitwarden SM when enabled. certbot gets them as a RAM-only file (/run/vps-setup/ovh.ini)
 #     that a pre-hook writes and a post-hook shreds around each renewal.
+#   - Wrong or too narrow keys (certbot: 403 Forbidden): make new ones, then run this script with
+#     --new-keys to type them again; that replaces the stored ones.
 source "$(dirname "$0")/lib.sh"; require_root; load_config
+NEW_KEYS=no; [[ "${1:-}" == --new-keys ]] && NEW_KEYS=yes
 [[ -n "${OPENBAO_DOMAIN:-}" ]] || { info "OPENBAO_DOMAIN is empty: skipping."; exit 0; }
 [[ "${VPN_ENABLED:-no}" == yes && "${VPN_OPENBAO:-yes}" == yes ]] \
   || die "OPENBAO_DOMAIN needs VPN_ENABLED=yes and VPN_OPENBAO=yes (OpenBao is only served on the VPN)."
@@ -36,7 +39,7 @@ OLD=/etc/letsencrypt/ovh.ini   # earlier versions kept the keys here
 if [[ -s "$OLD" ]] && ! ob_get certbot ovh_ini >/dev/null 2>&1; then
   jq -Rs '{ovh_ini: .}' < "$OLD" | ob_put certbot
 fi
-if ! ob_get certbot ovh_ini >/dev/null 2>&1; then
+if [[ $NEW_KEYS == yes ]] || ! ob_get certbot ovh_ini >/dev/null 2>&1; then
   info "OVH API keys for the DNS challenge (see SKILL.md section 8 for the minimal rights)."
   read -rsp "OVH application key (hidden): " ak; echo
   read -rsp "OVH application secret (hidden): " as; echo
@@ -96,7 +99,7 @@ if [[ ! -s "/etc/letsencrypt/live/$OPENBAO_DOMAIN/fullchain.pem" ]]; then
   certbot certonly --non-interactive --agree-tos --register-unsafely-without-email \
     --authenticator dns-ovh --dns-ovh-credentials "$INI" --dns-ovh-propagation-seconds 60 \
     --key-type ecdsa -d "$OPENBAO_DOMAIN" --deploy-hook /usr/local/sbin/openbao-tls-deploy \
-    || { /etc/letsencrypt/renewal-hooks/post/10-ovh-ini; die "certbot failed. Check the OVH API rights (SKILL.md section 8) and /var/log/letsencrypt/letsencrypt.log."; }
+    || { /etc/letsencrypt/renewal-hooks/post/10-ovh-ini; die "certbot failed. On '403 Forbidden': the OVH keys lack a right (SKILL.md section 8, GET /domain/zone/ included); make new keys and rerun: $0 --new-keys. Log: /var/log/letsencrypt/letsencrypt.log"; }
   /etc/letsencrypt/renewal-hooks/post/10-ovh-ini
 fi
 # Older certificates of this skill pointed at /etc/letsencrypt/ovh.ini: use the RAM path.
