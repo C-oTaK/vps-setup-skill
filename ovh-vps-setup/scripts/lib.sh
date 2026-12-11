@@ -303,3 +303,68 @@ notify() { command -v vps-notify >/dev/null 2>&1 && vps-notify "$@" >/dev/null 2
 
 apt_install() { DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$@"; }
 as_user() { local u="$1"; shift; sudo -u "$u" -H bash -lc "$*"; }
+
+# --- Secrets collected up front (12-collect.sh) -------------------------------------------------
+# The person types every secret once, at hidden prompts, right after the reboot; each is kept in
+# RAM (/run/vps-setup/collect, root only, gone at reboot) until the step that needs it uses it
+# and shreds it. A step that finds nothing there (run on its own) asks as before.
+COLLECT_DIR="$OB_RUN/collect"
+collected() { [[ -s "$COLLECT_DIR/$1" ]] && cat "$COLLECT_DIR/$1"; }   # collected <name>
+collect_put() { # collect_put <name> < value
+  install -d -m 700 "$COLLECT_DIR"
+  ( umask 077; cat > "$COLLECT_DIR/$1" )
+}
+collect_forget() { local f; for f in "$@"; do [[ ! -e "$COLLECT_DIR/$f" ]] || shred -u "$COLLECT_DIR/$f"; done; }
+
+# --- OVH API (DNS record for OPENBAO_DOMAIN) -----------------------------------------------------
+# ovh_api <METHOD> <path> [json body]: signed call with OVH_AK/OVH_AS/OVH_CK set by the caller.
+# Keys and signature go to curl in a RAM config file, never on its command line.
+# Prints the response body; returns non-zero on an HTTP error.
+ovh_host() { [[ "${OVH_API_ENDPOINT:-ovh-eu}" == ovh-ca ]] && echo ca.api.ovh.com || echo eu.api.ovh.com; }
+ovh_api() {
+  local m="$1" url ts sig cfg out body="${3:-}" code data=()
+  url="https://$(ovh_host)/1.0$2"
+  ts="$(curl -fsS --max-time 20 "https://$(ovh_host)/1.0/auth/time")" || { echo "OVH time call failed" >&2; return 1; }
+  sig="\$1\$$(printf '%s+%s+%s+%s+%s+%s' "$OVH_AS" "$OVH_CK" "$m" "$url" "$body" "$ts" | sha1sum | awk '{print $1}')"
+  install -d -m 700 "$OB_RUN"; cfg="$OB_RUN/ovh-curl.$$"; out="$OB_RUN/ovh-out.$$"
+  ( umask 077
+    printf 'url = "%s"\nheader = "X-Ovh-Application: %s"\nheader = "X-Ovh-Consumer: %s"\n' "$url" "$OVH_AK" "$OVH_CK"
+    printf 'header = "X-Ovh-Timestamp: %s"\nheader = "X-Ovh-Signature: %s"\nheader = "Content-Type: application/json"\n' "$ts" "$sig"
+  ) > "$cfg"
+  [[ -z "$body" ]] || data=(--data-binary "$body")
+  code="$(curl -sS --max-time 30 -K "$cfg" -X "$m" "${data[@]}" -o "$out" -w '%{http_code}')" || code=000
+  shred -u "$cfg"; cat "$out" 2>/dev/null || true; shred -u "$out" 2>/dev/null || true
+  [[ "$code" == 2?? ]]
+}
+# ovh_keys_from_ini < ovh.ini: sets OVH_AK/OVH_AS/OVH_CK from a certbot-dns-ovh ini file.
+ovh_keys_from_ini() {
+  local k v
+  while IFS=' =' read -r k v; do
+    case "$k" in
+      dns_ovh_application_key) OVH_AK="$v" ;; dns_ovh_application_secret) OVH_AS="$v" ;;
+      dns_ovh_consumer_key) OVH_CK="$v" ;;
+    esac
+  done
+  [[ -n "${OVH_AK:-}" && -n "${OVH_AS:-}" && -n "${OVH_CK:-}" ]]
+}
+# ovh_missing_rights <zone>: prints the rights the keys lack, one per line (nothing = all there).
+ovh_missing_rights() {
+  local cred z="$1" m p rm rp ok
+  cred="$(ovh_api GET /auth/currentCredential)" || { echo "(the keys are refused by OVH)"; return 0; }
+  while read -r m p; do
+    ok=no
+    while IFS=$'\t' read -r rm rp; do
+      # shellcheck disable=SC2053  # the rule's path is a glob on purpose
+      [[ "$rm" == "$m" && "$p" == $rp ]] && { ok=yes; break; }
+    done < <(jq -r '.rules[] | [.method, .path] | @tsv' <<<"$cred")
+    [[ $ok == yes ]] || echo "$m $p"
+  done <<RIGHTS
+GET /domain/zone/
+GET /domain/zone/$z/*
+POST /domain/zone/$z/*
+PUT /domain/zone/$z/*
+DELETE /domain/zone/$z/*
+RIGHTS
+}
+# ovh_zone <domain>: the DNS zone (OPENBAO_DNS_ZONE, else the last two labels).
+ovh_zone() { echo "${OPENBAO_DNS_ZONE:-$(awk -F. '{print $(NF-1)"."$NF}' <<<"$1")}"; }

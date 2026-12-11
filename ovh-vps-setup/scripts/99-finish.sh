@@ -56,6 +56,12 @@ if id ubuntu &>/dev/null; then
   fi
 fi
 
+# --- secrets left from the secrets session (a step that did not run) --------------------------------
+if compgen -G "$COLLECT_DIR/*" >/dev/null; then
+  warn "Unused secrets from the secrets session: $(find "$COLLECT_DIR" -type f -printf '%f '). Shredding them."
+  find "$COLLECT_DIR" -type f -exec shred -u {} +
+fi
+
 # --- audit ------------------------------------------------------------------------------------------
 echo; bash "$(dirname "$0")/90-audit.sh" || true
 if [[ -f /var/run/reboot-required ]]; then

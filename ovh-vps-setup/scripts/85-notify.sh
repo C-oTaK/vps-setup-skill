@@ -18,6 +18,8 @@ valid() { [[ "$1" =~ ^https://(discord|discordapp)\.com/api/webhooks/[0-9]+/[A-Z
 ob_job_token alerts
 # Errors/warnings webhook (required) and successes webhook (optional, another channel).
 URL="${DISCORD_WEBHOOK_URL:-}"; INFO="${DISCORD_INFO_WEBHOOK_URL:-}"   # set only while config.env holds them
+[[ -n "$URL" ]] || URL="$(collected discord_webhook || true)"          # from 12-collect.sh
+[[ -n "$INFO" ]] || INFO="$(collected discord_info_webhook || true)"
 [[ -n "$URL" ]] || URL="$(ob_get alerts webhook_url 2>/dev/null || true)"
 [[ -n "$INFO" ]] || INFO="$(ob_get alerts info_webhook_url 2>/dev/null || true)"
 if [[ -z "$URL" ]]; then read -rsp "Discord webhook URL for errors and warnings (hidden): " URL; echo; fi
@@ -28,6 +30,7 @@ WANT="$(jq -cn --arg u "$URL" --arg i "$INFO" '{webhook_url: $u} + (if $i != "" 
 HAVE="$(ob "$OB_TOKENS/alerts" kv get -mount="$OB_MOUNT" -format=json config/alerts 2>/dev/null | jq -c '.data.data' 2>/dev/null || true)"
 [[ "$HAVE" == "$WANT" ]] || ob_put alerts <<<"$WANT"
 [[ "$(ob_get alerts webhook_url)" == "$URL" ]] || die "Webhook read back from OpenBao differs."
+collect_forget discord_webhook discord_info_webhook
 if bws_enabled; then
   ( bws_login ) && printf '%s' "$URL" | bws_put "$(bws_key discord-webhook)" "Discord webhook for server errors and warnings" \
     || warn "Webhook not saved to Bitwarden SM."

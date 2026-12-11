@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Optional: reach OpenBao through the VPN at https://<OPENBAO_DOMAIN>:8443 with a Let's Encrypt
 # certificate, instead of the VPN CA's certificate for 10.8.0.1. Skipped when OPENBAO_DOMAIN is empty.
-#   - DNS: an A record OPENBAO_DOMAIN -> the VPN address (10.8.0.1), set by you at OVH. It points
-#     to a private address, so the name only works on the VPN; no port is opened on the internet.
+#   - DNS: an A record OPENBAO_DOMAIN -> the VPN address (10.8.0.1), created or corrected here
+#     through the OVH API (the same keys). It points to a private address, so the name only works
+#     on the VPN; no port is opened on the internet.
 #   - Certificate: certbot with the DNS-01 challenge through the OVH API (certbot-dns-ovh), so
 #     Let's Encrypt never needs to reach this server. certbot's own timer renews it; a deploy hook
 #     installs it for stunnel and restarts it.
-#   - The OVH API keys are typed at hidden prompts and kept in OpenBao (vps-setup-skill/config/certbot),
+#   - The OVH API keys come from the secrets session (12-collect.sh) or hidden prompts here; kept in OpenBao (vps-setup-skill/config/certbot),
 #     plus Bitwarden SM when enabled. certbot gets them as a RAM-only file (/run/vps-setup/ovh.ini)
 #     that a pre-hook writes and a post-hook shreds around each renewal.
 #   - Wrong or too narrow keys (certbot: 403 Forbidden): make new ones, then run this script with
@@ -26,21 +27,21 @@ LE_DIR=/etc/stunnel/openbao-le
 
 apt_install certbot python3-certbot-dns-ovh
 
-# --- DNS record check (you create it in the OVH control panel) -----------------------------------
-got="$(getent ahostsv4 "$OPENBAO_DOMAIN" | awk '{print $1; exit}' || true)"
-if [[ "$got" != "$VPN_IP" ]]; then
-  warn "$OPENBAO_DOMAIN resolves to '${got:-nothing}', expected $VPN_IP."
-  warn "OVH control panel > Domains > $ZONE > DNS zone > Add an entry > A: ${OPENBAO_DOMAIN%.$ZONE} -> $VPN_IP"
-  warn "Continuing: the certificate does not depend on it, only your devices do."
-fi
-
 # --- OVH API credentials: hidden prompts -> OpenBao (config/certbot) -------------------------------
 ob_job_token certbot
 OLD=/etc/letsencrypt/ovh.ini   # earlier versions kept the keys here
 if [[ -s "$OLD" ]] && ! ob_get certbot ovh_ini >/dev/null 2>&1; then
   jq -Rs '{ovh_ini: .}' < "$OLD" | ob_put certbot
 fi
-if [[ $NEW_KEYS == yes ]] || ! ob_get certbot ovh_ini >/dev/null 2>&1; then
+if [[ $NEW_KEYS == no ]] && ini="$(collected ovh_ini)"; then   # typed and checked in 12-collect.sh
+  jq -Rs '{ovh_ini: .}' <<<"$ini" | ob_put certbot; unset ini
+  ok "OVH API keys stored in OpenBao ($OB_MOUNT/config/certbot)."
+  if bws_enabled; then
+    ( bws_login ) && ob_get certbot ovh_ini | bws_put "$(bws_key ovh-dns-api)" \
+      "OVH API keys for certbot DNS-01 on $ZONE (certbot-dns-ovh ini file)" \
+      || warn "OVH API keys not saved to Bitwarden SM."
+  fi
+elif [[ $NEW_KEYS == yes ]] || ! ob_get certbot ovh_ini >/dev/null 2>&1; then
   info "OVH API keys for the DNS challenge (see SKILL.md section 8 for the minimal rights)."
   read -rsp "OVH application key (hidden): " ak; echo
   read -rsp "OVH application secret (hidden): " as; echo
@@ -57,6 +58,40 @@ if [[ $NEW_KEYS == yes ]] || ! ob_get certbot ovh_ini >/dev/null 2>&1; then
   fi
 fi
 [[ ! -e "$OLD" ]] || shred -u "$OLD"
+collect_forget ovh_ini
+
+# --- DNS record OPENBAO_DOMAIN -> VPN_IP, through the OVH API -------------------------------------
+# Only the record named by OPENBAO_DOMAIN is created or corrected; nothing else in the zone changes.
+SUB="${OPENBAO_DOMAIN%.$ZONE}"
+ovh_keys_from_ini <<<"$(ob_get certbot ovh_ini)" || die "Cannot read the OVH keys back from OpenBao."
+if ! ids="$(ovh_api GET "/domain/zone/$ZONE/record?fieldType=A&subDomain=$SUB")"; then
+  warn "OVH API refused to list the zone's records: $(jq -r '.message // empty' <<<"$ids" 2>/dev/null)"
+  warn "Set it by hand: OVH control panel > $ZONE > DNS zone > A: sub-domain '$SUB' (only that), target $VPN_IP"
+else
+  changed=no; n="$(jq 'length' <<<"$ids")"
+  if (( n == 0 )); then
+    ovh_api POST "/domain/zone/$ZONE/record" \
+      "$(jq -cn --arg s "$SUB" --arg t "$VPN_IP" '{fieldType: "A", subDomain: $s, target: $t, ttl: 300}')" >/dev/null \
+      || die "Could not create the A record $OPENBAO_DOMAIN at OVH."
+    changed=yes; ok "DNS: created $OPENBAO_DOMAIN -> $VPN_IP"
+  else
+    for id in $(jq -r '.[]' <<<"$ids"); do
+      tgt="$(ovh_api GET "/domain/zone/$ZONE/record/$id" | jq -r '.target')"
+      if [[ "$tgt" != "$VPN_IP" ]]; then
+        ovh_api PUT "/domain/zone/$ZONE/record/$id" "$(jq -cn --arg t "$VPN_IP" '{target: $t}')" >/dev/null \
+          || die "Could not correct the A record $OPENBAO_DOMAIN ($tgt) at OVH."
+        changed=yes; ok "DNS: corrected $OPENBAO_DOMAIN: $tgt -> $VPN_IP"
+      fi
+    done
+    [[ $changed == yes ]] || ok "DNS: $OPENBAO_DOMAIN -> $VPN_IP already set"
+  fi
+  [[ $changed == no ]] || ovh_api POST "/domain/zone/$ZONE/refresh" >/dev/null || warn "OVH zone refresh failed; it applies at the next refresh."
+  # The mistake of the first install: the full name typed as sub-domain ("vault.example.com.example.com").
+  if dbl="$(ovh_api GET "/domain/zone/$ZONE/record?subDomain=$OPENBAO_DOMAIN")" && [[ "$(jq 'length' <<<"$dbl")" != 0 ]]; then
+    warn "A stray record $OPENBAO_DOMAIN.$ZONE exists (sub-domain typed with the domain). Delete it in the OVH control panel."
+  fi
+fi
+unset OVH_AK OVH_AS OVH_CK
 
 # certbot hooks: the key file exists in RAM only while certbot renews.
 write_file /etc/letsencrypt/renewal-hooks/pre/10-ovh-ini 0750 <<'CONF' || (( $? == 1 ))

@@ -29,9 +29,15 @@ if [[ -n "$ADMIN_USER" ]]; then
   chmod 750 "$AH"
   usermod -aG sudo "$ADMIN_USER"
   if [[ "$(passwd -S "$ADMIN_USER" | awk '{print $2}')" != P ]]; then
-    info "Choose the sudo password for $ADMIN_USER (save it in your password manager)."
-    until passwd "$ADMIN_USER"; do warn "Try again."; done
+    if pw="$(collected admin_password)"; then   # typed in 12-collect.sh
+      printf '%s:%s\n' "$ADMIN_USER" "$pw" | chpasswd || die "Could not set the password of $ADMIN_USER."
+      unset pw; ok "Sudo password of $ADMIN_USER set (from the secrets session)."
+    else
+      info "Choose the sudo password for $ADMIN_USER (save it in your password manager)."
+      until passwd "$ADMIN_USER"; do warn "Try again."; done
+    fi
   fi
+  collect_forget admin_password
 fi
 
 # claude: no password, no sudo.
