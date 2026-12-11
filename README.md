@@ -25,6 +25,7 @@ gives private, TLS-protected access to OpenBao.
   to reach the vault from your devices, your own domain with a free certificate for it, and
   Discord alerts when something fails or needs attention, and success messages (backups,
   renewals) on a second webhook.
+- **Restorable:** a plain-language restore runbook (same server, new VPS, Drive only, practice drill) is in [`ovh-vps-setup/RESTORE.md`](ovh-vps-setup/RESTORE.md); `vps-backup-verify` checks the offsite copy in one command.
 - **Versioned:** each release is a git tag; the server runs a chosen tag and updates with git.
 
 ## Features
