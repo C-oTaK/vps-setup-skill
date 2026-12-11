@@ -7,8 +7,13 @@ U="$CLAUDE_USER"
 as_user "$U" '
 set -euo pipefail
 if [[ ! -d ~/miniforge3 ]]; then
-  f="Miniforge3-$(uname)-$(uname -m).sh"
-  base="https://github.com/conda-forge/miniforge/releases/latest/download"
+  # Only versioned assets ship a .sha256 since 26.9.4-2, so resolve the latest tag
+  # from the /releases/latest redirect, then fetch the versioned installer + checksum.
+  repo="https://github.com/conda-forge/miniforge"
+  v="$(curl -fsSLI -o /dev/null -w "%{url_effective}" "$repo/releases/latest")"; v="${v##*/}"
+  [[ "$v" =~ ^[0-9][0-9A-Za-z.-]*$ ]] || { echo "cannot resolve the latest Miniforge release: $v" >&2; exit 1; }
+  f="Miniforge3-$v-$(uname)-$(uname -m).sh"
+  base="$repo/releases/download/$v"
   d="$(mktemp -d)"; trap "rm -rf -- $d" EXIT
   cd "$d"
   curl -fsSLO "$base/$f" && curl -fsSLO "$base/$f.sha256"
