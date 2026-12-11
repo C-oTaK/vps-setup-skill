@@ -25,6 +25,7 @@ gives private, TLS-protected access to OpenBao.
   to reach the vault from your devices, your own domain with a free certificate for it, and
   Discord alerts when something fails or needs attention, and success messages (backups,
   renewals) on a second webhook.
+- **Prepared first:** a guided checklist ([`PREPARE.md`](ovh-vps-setup/PREPARE.md)) and `prepare-check.sh` check config, downloads, DNS, OVH key rights, Google Drive, Discord and the VPS before anything changes.
 - **Restorable:** a plain-language restore runbook (same server, new VPS, Drive only, practice drill) is in [`ovh-vps-setup/RESTORE.md`](ovh-vps-setup/RESTORE.md); `vps-backup-verify` checks the offsite copy in one command.
 - **Versioned:** each release is a git tag; the server runs a chosen tag and updates with git.
 
@@ -45,6 +46,7 @@ gives private, TLS-protected access to OpenBao.
 | Network | OpenVPN | Self-hosted VPN, own PKI, per-device certificates | `72-vpn` | Optional |
 | Network | Domain + TLS | Let's Encrypt for OpenBao via OVH DNS | `73-openbao-domain` | Optional |
 | Alerts | Discord | Errors, warnings, daily health check, success messages | `85-notify` | Optional |
+| Checks | Prepare | Guided preparation and a read-only check of config, downloads, DNS, OVH keys, Drive, Discord | `prepare-check` | ✅ |
 | Checks | Audit | Read-only security report | `90-audit` | ✅ |
 
 Scripts live in [`ovh-vps-setup/scripts/`](ovh-vps-setup/scripts/). ✅ steps always run; optional

@@ -30,6 +30,8 @@ Layout of the skill:
 
 ```
 config.env.example      copy to config.env for the first run (imported into OpenBao, then deleted)
+PREPARE.md              step-by-step preparation of keys, DNS, tokens and the VPS, before the install
+scripts/prepare-check.sh  read-only check that all of it is ready (config, downloads, DNS, OVH, Drive, Discord, VPS)
 scripts/install.sh      runs all steps in order
 scripts/00..90-*.sh     one step each, idempotent, can be re-run
 scripts/openbao-backup.sh, bao-unseal.sh   installed onto the server
@@ -42,16 +44,27 @@ templates/project/      compose.yaml starter for a new project
 Work with the person step by step. Nothing here is undoable once SSH is locked, so explain each
 step before running it and read its output before the next one.
 
-### 0. Before the VPS exists
-- Ask for their laptop public key (`cat ~/.ssh/id_ed25519.pub`; create one with
-  `ssh-keygen -t ed25519` if missing). Never ask for a private key.
-- In the OVH order, pick Ubuntu 26.04 LTS (24.04 if Docker has no 26.04 packages yet) and paste
-  that public key. OVH's default login is `ubuntu` with sudo.
-- Choose `SSH_PORT` (high, unused, not 2222). With OVH's Edge Network Firewall (control panel >
-  Network), allow 22 and `SSH_PORT` during setup, then only `SSH_PORT` (and 80/443 later).
-- Choose `OPENBAO_AUTO_UNSEAL` now. Changing it after init needs a seal migration.
-- Ask whether they want **Bitwarden Secrets Manager** to receive the generated secrets (recommended
-  if they use Bitwarden). If yes, walk them through the setup below before step 1.
+### 0. Prepare everything first (PREPARE.md)
+Before anything runs on the server, walk the person through `PREPARE.md` one step at a time. It
+lists every external element (key, config, VPS, DNS, OVH keys, Drive, Discord, Bitwarden) and a
+check for each. Rules for you:
+- Skip the steps for features they turned off. At each step, explain what it is and why it is
+  needed, wait for them to say it is done, then verify it.
+- Run `scripts/prepare-check.sh` yourself for the non-secret checks (no flags, `--host <ip>`) when
+  you have a shell on their laptop. For the secret checks (`--ovh`, `--google`, `--discord`,
+  `--bws`), ask them to run it in their own terminal and tell you the PASS/FAIL lines, never the
+  values.
+- Do not move on while a check shows FAIL.
+- Never ask for, accept or repeat a secret in the chat. If one is pasted, tell them to rotate it
+  (delete it at its source and make a new one).
+- Facts to keep in mind: ask for the public key only (`cat ~/.ssh/id_ed25519.pub`, never a private
+  key); Ubuntu 26.04 LTS, or 24.04 if Docker has no 26.04 packages yet; OVH's default login is
+  `ubuntu` with sudo; `SSH_PORT` is high, unused, not 2222; with OVH's Edge Network Firewall, allow
+  22 and `SSH_PORT` during setup, then only `SSH_PORT` (and 80/443 later); decide
+  `OPENBAO_AUTO_UNSEAL` now, because changing it after init needs a seal migration; ask whether
+  they want **Bitwarden Secrets Manager** for the generated secrets (recommended if they use
+  Bitwarden), and if yes use the setup below.
+- When every check passes, go on to step 1.
 
 #### Bitwarden Secrets Manager setup (optional, `BWS_ENABLED=yes`)
 Done by the person in the Bitwarden web app; never ask them to paste the token into the chat.
