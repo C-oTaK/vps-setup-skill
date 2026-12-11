@@ -151,5 +151,5 @@ fi
 ufw allow "$VPN_PORT/$VPN_PROTO" comment 'OpenVPN'
 
 if ! awk -F'\t' '$1=="V"' "$EASYRSA_PKI/index.txt" | grep -q .; then
-  info "No device yet. Create one profile per device:  vpn-client add laptop"
+  info "No device yet. Create one profile per device:  vpn-client add pc"
 fi
