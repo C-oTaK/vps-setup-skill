@@ -43,11 +43,14 @@ usermod -aG docker "$CLAUDE_USER"
 # Shared network that projects join to reach OpenBao (internal: no internet egress through it).
 docker network inspect secrets &>/dev/null || docker network create --internal secrets
 
-# Weekly cleanup: stopped containers, unused networks and build cache older than a week, and
-# images no container uses that are older than 30 days (a stack brought down pulls or builds again).
+# Weekly cleanup. Containers are never removed, running or stopped (OpenBao or a project stopped
+# by an error keeps its container), so their images are kept too. Volumes and bind mounts
+# (OpenBao's data in /opt/openbao) are never touched. Removed: build cache older than a week,
+# untagged images, and images no container uses that are older than 30 days.
 write_file /etc/cron.weekly/docker-prune 0755 <<'CONF' || (( $? == 1 ))
 #!/bin/sh
-docker system prune -f --filter "until=168h" >/dev/null 2>&1
+docker builder prune -f --filter "until=168h" >/dev/null 2>&1
+docker image prune -f >/dev/null 2>&1
 docker image prune -af --filter "until=720h" >/dev/null 2>&1
 exit 0
 CONF
