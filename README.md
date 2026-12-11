@@ -27,6 +27,28 @@ gives private, TLS-protected access to OpenBao.
   renewals) on a second webhook.
 - **Versioned:** each release is a git tag; the server runs a chosen tag and updates with git.
 
+## Features
+
+| Area | Component | What you get | Script | |
+|---|---|---|---|---|
+| System | Base | Updates, swap, timezone, automatic security updates | `10-base` | ✅ |
+| Access | Users | Admin login (sudo with password), `claude` without sudo, no root over SSH | `20-users` | ✅ |
+| Access | Shell | zsh + oh-my-zsh (agnoster) for every account | `20-users` | ✅ |
+| Access | SSH | Keys only, custom port, modern ciphers, safe two-phase switch | `30-ssh` | ✅ |
+| Network | UFW + fail2ban | Deny by default, brute-force bans | `40-firewall` | ✅ |
+| Runtime | Docker | Engine + Compose, ports on localhost only, hardened daemon | `50-docker` | ✅ |
+| Runtime | Python | Miniforge (conda-forge), `dev` env with latest Python | `60-python` | ✅ |
+| Secrets | OpenBao | Vault on 127.0.0.1, KV v2, audit log, per-job tokens | `70-openbao`, `71-openbao-init` | ✅ |
+| Backups | Snapshots | Daily OpenBao snapshots, optional encrypted copy to Google Drive (rclone) | `80-backup` | ✅ |
+| Secrets | Bitwarden SM | Generated secrets stored in Bitwarden | `15-bws` | Optional |
+| Network | OpenVPN | Self-hosted VPN, own PKI, per-device certificates | `72-vpn` | Optional |
+| Network | Domain + TLS | Let's Encrypt for OpenBao via OVH DNS | `73-openbao-domain` | Optional |
+| Alerts | Discord | Errors, warnings, daily health check, success messages | `85-notify` | Optional |
+| Checks | Audit | Read-only security report | `90-audit` | ✅ |
+
+Scripts live in [`ovh-vps-setup/scripts/`](ovh-vps-setup/scripts/). ✅ steps always run; optional
+ones are turned on in `config.env` (`BWS_ENABLED`, `VPN_ENABLED`, `OPENBAO_DOMAIN`, `NOTIFY_ENABLED`).
+
 See [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md) for what it builds and how to run it.
 
 **Seeing `?` instead of arrows in the shell prompt?** Install the MesloLGS NF font on the computer
