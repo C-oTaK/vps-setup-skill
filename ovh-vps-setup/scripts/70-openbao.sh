@@ -67,7 +67,8 @@ CONF
 install -m 0755 "$SKILL_DIR/scripts/bao-unseal.sh" /usr/local/bin/bao-unseal
 
 # The audit log (enabled by 71-openbao-init.sh) grows with every request: rotate it weekly, keep
-# 8 compressed weeks. SIGHUP makes OpenBao reopen the file.
+# 8 compressed weeks, or sooner past 100M (logrotate runs daily). SIGHUP makes OpenBao reopen the
+# file; if it fails, logrotate exits non-zero so logrotate.service fails and the health check reports it.
 write_file /etc/logrotate.d/openbao-audit 0644 <<CONF || (( $? == 1 ))
 $D/logs/audit.log {
   weekly
@@ -79,7 +80,9 @@ $D/logs/audit.log {
   notifempty
   create 0600 $OB_UID $OB_GID
   postrotate
-    docker kill -s HUP openbao >/dev/null 2>&1 || true
+    if docker inspect -f '{{.State.Running}}' openbao 2>/dev/null | grep -q true; then
+      docker kill -s HUP openbao >/dev/null 2>&1 || { logger -p user.err -t openbao-audit "SIGHUP failed: OpenBao still writes to the rotated audit log"; exit 1; }
+    fi
   endscript
 }
 CONF

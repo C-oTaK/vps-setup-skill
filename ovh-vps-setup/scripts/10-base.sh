@@ -84,11 +84,13 @@ sysctl --system >/dev/null
 
 # Journal: capped so logs never fill the disk (the default allows up to 4 GB). Compressed, so
 # 500M is still months of history.
-write_file /etc/systemd/journald.conf.d/90-vps-setup.conf 0644 <<CONF && systemctl restart systemd-journald || (( $? == 1 ))
+JCHANGED=0
+write_file /etc/systemd/journald.conf.d/90-vps-setup.conf 0644 <<CONF && JCHANGED=1 || (( $? == 1 ))
 [Journal]
 Compress=yes
 SystemMaxUse=${JOURNAL_MAX_USE:-500M}
 CONF
+(( JCHANGED == 0 )) || systemctl restart systemd-journald
 
 # Services a headless VPS never uses (only those present on the image). Saves RAM and background
 # CPU. snapd is removed only when no real snap is installed.
@@ -100,7 +102,10 @@ if [[ "${TRIM_SERVICES:-yes}" == yes ]]; then
     fi
   done
   if command -v snap &>/dev/null; then
-    if snap list 2>/dev/null | awk 'NR>1 && $1 !~ /^(core[0-9]*|snapd|bare|lxd-installer)$/' | grep -q .; then
+    # A failed listing must never read as "no snaps": snapd then stays.
+    if ! snaps="$(snap list 2>&1)" && [[ "$snaps" != *"No snaps are installed"* ]]; then
+      warn "Cannot list snaps: keeping snapd."
+    elif awk 'NR>1 && $1 !~ /^(core[0-9]*|snapd|bare|lxd-installer)$/' <<<"$snaps" | grep -q .; then
       info "Snaps in use: keeping snapd."
     else
       info "Removing snapd (no snaps in use)"
