@@ -9,7 +9,8 @@ gives private, TLS-protected access to OpenBao.
 ## In short
 
 - **Goal:** turn a fresh OVH VPS into a safe home for projects that Claude builds and runs, in a
-  few guided steps you can re-run at any time.
+  few guided steps. One command, `vps-setup`, runs them all, remembers progress and continues
+  after a reboot or a failed step.
 - **Locked-down access:** SSH with keys only on a custom port, a firewall that blocks everything
   else, automatic bans for brute-force attempts, automatic security updates.
 - **Two accounts:** your own login (named in the config, e.g. `otak-vps`, with sudo behind a
@@ -41,12 +42,14 @@ gives private, TLS-protected access to OpenBao.
 | Runtime | Docker | Engine + Compose, ports on localhost only, hardened daemon | `50-docker` | ✅ |
 | Runtime | Python | Miniforge (conda-forge), `dev` env with latest Python | `60-python` | ✅ |
 | Secrets | OpenBao | Vault on 127.0.0.1, KV v2, audit log, per-job tokens | `70-openbao`, `71-openbao-init` | ✅ |
+| Secrets | Admin login | Your own OpenBao login (userpass), root token revoked | `95-openbao-admin` | ✅ |
 | Backups | Snapshots | Daily OpenBao snapshots, optional encrypted copy to Google Drive (rclone) | `80-backup` | ✅ |
 | Secrets | Bitwarden SM | Generated secrets stored in Bitwarden | `15-bws` | Optional |
 | Network | OpenVPN | Self-hosted VPN, own PKI, per-device certificates | `72-vpn` | Optional |
 | Network | Domain + TLS | Let's Encrypt for OpenBao via OVH DNS | `73-openbao-domain` | Optional |
 | Alerts | Discord | Errors, warnings, daily health check, success messages | `85-notify` | Optional |
 | Checks | Prepare | Guided preparation and a read-only check of config, downloads, DNS, OVH keys, Drive, Discord | `prepare-check` | ✅ |
+| System | Finish | Clean-up: config file, setup tokens, OVH's ubuntu account, final audit | `99-finish` | ✅ |
 | Checks | Audit | Read-only security report | `90-audit` | ✅ |
 
 Scripts live in [`ovh-vps-setup/scripts/`](ovh-vps-setup/scripts/). ✅ steps always run; optional
@@ -62,7 +65,8 @@ you connect from and select it in your terminal (links and steps in SKILL.md, Tr
 The VPS clones this repository with git and runs the scripts from a checked-out release tag:
 the tag is the version. Updating is `git fetch --tags && git checkout <new tag>`. Step 1 of
 [`SKILL.md`](ovh-vps-setup/SKILL.md#1-clone-the-repository-and-configure) has the commands,
-including the read-only deploy key the VPS needs because the repository is private.
+including the read-only deploy key the VPS needs because the repository is private. Then run
+`sudo bash /opt/vps-setup-skill/ovh-vps-setup/scripts/vps-setup.sh` once; after that, `sudo vps-setup`.
 
 ## Releases
 
