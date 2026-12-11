@@ -89,11 +89,25 @@ if [[ "$final" == no && ( "$SSH_PORT" != 22 || "$ROOT_SSH_LOGIN" == no ) ]]; the
   render yes "${ports[@]}"; apply "${ports[@]}"
   warn "Phase 1: SSH listens on ${ports[*]}; root can still log in."
   [[ "$SSH_PORT" == 22 ]] || warn "If you use OVH's Edge Network Firewall, allow TCP $SSH_PORT there now."
-  warn "In a NEW terminal run:  ssh -p $SSH_PORT $ME@<ip>   and also   ssh -p $SSH_PORT $CLAUDE_USER@<ip>"
-  [[ -z "$ADMIN_USER" ]] || warn "As $ADMIN_USER, also run:  sudo -v   (it must accept your password)"
+  warn "Test fresh logins from your computer, in a NEW terminal (keep this one open):"
+  warn "  ovh-vps-setup/scripts/bootstrap.sh --test-ssh <ip>    (does all of the below)"
+  warn "  or by hand:  ssh -p $SSH_PORT $ME@<ip>  then  sudo -v ;  and  ssh -p $SSH_PORT $CLAUDE_USER@<ip>"
   todo=(); [[ "$SSH_PORT" == 22 ]] || todo+=("port 22 closed"); [[ "$ROOT_SSH_LOGIN" == yes ]] || todo+=("root login refused")
-  read -rp "All worked? Type 'yes' to finish ($(IFS=,; echo "${todo[*]}" | sed 's/,/, /g')): " a
-  [[ "$a" == yes ]] || die "Stopped in phase 1. Nothing else changed; re-run when ready."
+  # bootstrap.sh --test-ssh leaves a marker in each home after a fresh login on the new port (and
+  # after sudo -v for your login); this waits for those, or for "yes" typed after a test by hand.
+  marks=("$(user_home "$CLAUDE_USER")/.vps-setup-ssh-ok")
+  [[ "$ME" == root ]] || marks+=("$(user_home "$ME")/.vps-setup-ssh-ok" "$(user_home "$ME")/.vps-setup-sudo-ok")
+  [[ "$ME" != root ]] || marks+=(/root/.vps-setup-ssh-ok)
+  rm -f "${marks[@]}"
+  info "Waiting for the test ($(IFS=,; echo "${todo[*]}" | sed 's/,/, /g') after it). Or type 'yes' after testing by hand, 'no' to stop."
+  while :; do
+    all=yes; for m in "${marks[@]}"; do [[ -f "$m" ]] || all=no; done
+    [[ $all == yes ]] && { ok "Fresh logins on port $SSH_PORT confirmed by the test."; break; }
+    a=""; if [[ -t 0 ]]; then read -r -t 5 a || true; else sleep 5; fi
+    [[ "$a" == yes ]] && break
+    [[ "$a" == no ]] && die "Stopped in phase 1. Nothing else changed; re-run when ready."
+  done
+  rm -f "${marks[@]}"
 fi
 
 render "$ROOT_SSH_LOGIN" "$SSH_PORT"; apply "$SSH_PORT"

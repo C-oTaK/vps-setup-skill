@@ -230,7 +230,15 @@ you turned on, and the VPS.
 ```
 
 All `[PASS]` means you are ready. Read any `[WARN]` lines: they do not stop the install, but they
-are worth understanding. Then continue with SKILL.md, section 1.
+are worth understanding. Then, from the same folder, run:
+
+```bash
+./scripts/bootstrap.sh --host <ip>
+```
+
+It sets up your SSH config and the deploy key, then starts the install. Keep a second terminal
+ready: you need it for the SSH test (`./scripts/bootstrap.sh --test-ssh <ip>`). SKILL.md, section 1,
+explains each step.
 
 **What happens next.** The install asks for all your secrets in one session (`12-collect`), right
 after the first reboot, in your own terminal. Have your password manager open: you will type the

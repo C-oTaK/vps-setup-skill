@@ -104,10 +104,34 @@ When setup is done: `99-finish.sh` does the `bws-forget` part (removes the token
 RAM) unless `BWS_KEEP_TOKEN=yes`. The person still revokes the access token in Bitwarden
 (machine account > Access tokens). `bws-forget` also exists as a tool to run by hand.
 
-### 1. Clone the repository and configure
+### 1. Bootstrap from your computer (bootstrap.sh)
 The skill lives in a private GitHub repo (`<owner>/vps-setup-skill`), cloned as root into
 `/opt/vps-setup-skill`. The VPS reads it with its own **read-only deploy key**, so no personal
 credential goes on the server.
+
+After PREPARE.md, on the person's computer (WSL, Linux or macOS), from their clone of the repo:
+```bash
+./ovh-vps-setup/scripts/bootstrap.sh --host <ip>
+```
+Options: `--tag vX.Y.Z`, `--repo owner/name`, `--config FILE`, `--no-run` (prepare everything but
+do not start the install). What it does, in order:
+1. Old host keys: after an OVH reinstall, the VPS has a new key. It removes the stale entries for
+   the VPS from `known_hosts`, with the person's OK.
+2. First login as `ubuntu`, with your key. The person confirms the server's fingerprint.
+3. A managed block in `~/.ssh/config` with `<name>-init` (`ubuntu`, port 22) and `<name>`
+   (`ADMIN_USER`, `SSH_PORT`). `<name>` is `SERVER_HOSTNAME`. The person's own entries are never touched.
+4. On the VPS: root's read-only deploy key, `/root/.ssh/config`, and GitHub's host key, checked
+   against the published fingerprint. The public key is added to the repo with `gh` when it is
+   installed. Otherwise it is printed, and the person adds it by hand (repo > Settings > Deploy
+   keys) with write access OFF.
+5. Clones the repo into `/opt/vps-setup-skill` at the same version the person runs locally (the
+   exact tag, else the latest `vX.Y.Z`), uploads `config.env` with mode 600, then starts
+   `sudo vps-setup` in that terminal.
+
+If the connection drops (for example at the reboot after `10-base`), go on with
+`ssh -t <name>-init sudo vps-setup` before `30-ssh`, and `ssh -t <name> sudo vps-setup` after it.
+
+#### By hand (without bootstrap.sh)
 ```bash
 ssh ubuntu@<ip>
 sudo -i
@@ -150,6 +174,17 @@ vps-config export > /root/config.env && diff ovh-vps-setup/config.env.example /r
 and re-run the steps that changed; every step is idempotent. To roll back, check out the previous tag.
 
 ### 2. Run the steps
+
+#### How Claude drives the install
+- Claude guides PREPARE.md. When it has a shell on the person's computer (Remote Control), it may
+  run `prepare-check.sh` (non-secret checks) and `bootstrap.sh --host <ip> --no-run`.
+- The install itself is run by the person, in their own terminal: `ssh -t <name>-init sudo vps-setup`.
+  It includes the `12-collect` secrets session and, without Bitwarden SM, the one-time display of
+  the seal and init keys. Claude must never see or type secrets.
+- Claude can follow progress with `ssh <name>-init vps-setup status` (no sudo needed) before
+  `30-ssh`, and `ssh <name> vps-setup status` after.
+- For the `30-ssh` test, the person runs `bootstrap.sh --test-ssh <ip>` (it asks the sudo password).
+
 The first time, run (as root or with sudo):
 ```bash
 sudo bash /opt/vps-setup-skill/ovh-vps-setup/scripts/vps-setup.sh
@@ -169,9 +204,8 @@ works: it calls `vps-setup.sh`.)
 - Right after `10-base` (and its reboot), `12-collect` is the one secrets session: the person types
   every secret once, at hidden prompts, in their own terminal (never through Claude). Steps run on
   their own still prompt as before.
-- Still interactive for now: the `30-ssh` second-terminal test and, without Bitwarden SM, the
-  OpenBao seal key (`70`) and init keys (`71`), shown once. A coming release (the bootstrap from
-  the person's computer) covers the SSH test.
+- Still interactive: without Bitwarden SM, the OpenBao seal key (`70`) and init keys (`71`), shown
+  once. The `30-ssh` second-terminal test is covered by `bootstrap.sh --test-ssh <ip>`.
 - A finished install that gains new steps in a later version does not run them by itself: use
   `sudo vps-setup rerun <step>`.
 
@@ -192,7 +226,7 @@ Running a step script by hand still works, but it does not update the progress. 
 | `12-collect.sh` | **the one secrets session.** Refuses to run without a terminal: the person runs `sudo vps-setup` in their own terminal, never through Claude. Asks once, at hidden prompts, only for features that are on and only what is still missing: `ADMIN_USER` sudo password (twice, 12+ characters), Bitwarden SM token (`BWS_ENABLED`), OpenBao admin password (twice, 16+), OVH API keys (`OPENBAO_DOMAIN`; checked on the spot: rights read back from OVH and the zone must be in the account, it asks again if not), Discord webhooks (`NOTIFY_ENABLED`; checked to exist, nothing is posted), Google OAuth client ID + secret + `rclone authorize` token (`BACKUP_RCLONE_REMOTE`; tested by listing Drive). For Drive it builds the rclone config itself (see section 4). Everything is kept in RAM (`/run/vps-setup/collect`, root only, gone at reboot); each later step uses and shreds its value and `99-finish` shreds anything left. |
 | `15-bws.sh` | only with `BWS_ENABLED=yes`: installs a pinned, checksum-verified `bws`, asks for the access token (hidden) and checks it can reach the project |
 | `20-users.sh` | creates your login (`ADMIN_USER`) with sudo and asks for its sudo password (hidden; save it in the password manager), creates claude, key for root, oh-my-zsh for all three, prints the claude GitHub public key |
-| `30-ssh.sh` | **lockout risk.** Phase 1 listens on 22 and `SSH_PORT`, root still allowed. The person must log in from a second terminal with `ssh -p <port> <ADMIN_USER>@<ip>` (and run `sudo -v` there) and `ssh -p <port> claude@<ip>` before typing yes; phase 2 then closes 22 and refuses root logins (`ROOT_SSH_LOGIN=no`). Keep the first session open until a fresh login works. |
+| `30-ssh.sh` | **lockout risk.** Phase 1 listens on 22 and `SSH_PORT`, root still allowed, and now waits. The person runs `bootstrap.sh --test-ssh <ip>` in a second terminal on their computer: it makes fresh logins as `ADMIN_USER` and `claude` on `SSH_PORT` and runs `sudo -v` (they type the sudo password there). `30-ssh` sees the markers it leaves and goes on by itself. Or they test by hand and type `yes`; `no` stops. Phase 2 then closes 22 and refuses root logins (`ROOT_SSH_LOGIN=no`). Keep the first session open until a fresh login works. |
 | `40-firewall.sh` | UFW + fail2ban |
 | `50-docker.sh` | Docker + hardened daemon + `secrets` network (no automatic prune: clean up by hand) |
 | `60-python.sh` | Miniforge for claude, package cache cleaned (monthly too) |
