@@ -7,8 +7,13 @@ U="$CLAUDE_USER"
 as_user "$U" '
 set -euo pipefail
 if [[ ! -d ~/miniforge3 ]]; then
-  f="Miniforge3-$(uname)-$(uname -m).sh"
-  base="https://github.com/conda-forge/miniforge/releases/latest/download"
+  # Only versioned assets ship a .sha256 since 26.9.4-2, so resolve the latest tag
+  # from the /releases/latest redirect, then fetch the versioned installer + checksum.
+  repo="https://github.com/conda-forge/miniforge"
+  v="$(curl -fsSLI -o /dev/null -w "%{url_effective}" "$repo/releases/latest")"; v="${v##*/}"
+  [[ "$v" =~ ^[0-9][0-9A-Za-z.-]*$ ]] || { echo "cannot resolve the latest Miniforge release: $v" >&2; exit 1; }
+  f="Miniforge3-$v-$(uname)-$(uname -m).sh"
+  base="$repo/releases/download/$v"
   d="$(mktemp -d)"; trap "rm -rf -- $d" EXIT
   cd "$d"
   curl -fsSLO "$base/$f" && curl -fsSLO "$base/$f.sha256"
@@ -16,6 +21,15 @@ if [[ ! -d ~/miniforge3 ]]; then
   bash "$f" -b -p ~/miniforge3
 fi
 ~/miniforge3/bin/conda init zsh bash >/dev/null
+# conda init only edits ~/.zshrc / ~/.bashrc, which non-interactive shells
+# (sudo -u claude -i cmd, ssh host cmd) skip: put condabin on PATH for those too.
+# Cron reads neither file: cron jobs call ~/miniforge3/bin/conda by its full path.
+line='\''case ":$PATH:" in *":$HOME/miniforge3/condabin:"*) ;; *) PATH="$HOME/miniforge3/condabin:$PATH" ;; esac'\''
+for rc in ~/.zshenv ~/.profile; do
+  grep -qF "miniforge3/condabin" "$rc" 2>/dev/null && continue
+  [[ ! -s "$rc" || -z "$(tail -c1 "$rc")" ]] || echo >> "$rc"   # last line without a newline
+  echo "$line" >> "$rc"
+done
 ~/miniforge3/bin/conda config --set auto_activate_base false
 ~/miniforge3/bin/conda config --set channel_priority strict
 ~/miniforge3/bin/conda update -y -n base --all -q

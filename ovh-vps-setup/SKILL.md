@@ -175,6 +175,20 @@ Snapshots are a few KB to a few MB, so Drive's free 15 GB is plenty. On a headle
    shreds it. Each backup run fetches it into RAM and writes back rclone's refreshed Drive token.
 4. `systemctl start openbao-backup && journalctl -u openbao-backup -n 20`
 
+Two remotes are needed: `gdrive` alone is not enough. The backup writes to `BACKUP_RCLONE_REMOTE`
+(`gdrive-crypt:openbao` by default), so without the crypt remote it fails with
+`didn't find section in config file`; `80-backup.sh` now refuses to import a config without it.
+
+To change the rclone config after the import (it is no longer on disk), fetch it back into RAM
+with the backup job's token, edit it, and re-run `80-backup.sh`:
+```bash
+install -d -m 700 /run/vps-setup
+BAO_TOKEN="$(cat /etc/vps-setup/tokens/backup)" BAO_ADDR=http://127.0.0.1:8200 \
+  docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao kv get -mount=vps-setup-skill -field=rclone_conf config/backup \
+  | (umask 077; cat > /run/vps-setup/rclone.conf)
+rclone config --config /run/vps-setup/rclone.conf
+```
+
 What is needed to restore: a snapshot + the seal key (auto-unseal) or 3 unseal keys (manual), from
 the password manager, + the crypt passwords if it comes from Drive. The seal key is never part of
 the backup. Restore drill (do it once):
@@ -264,7 +278,8 @@ every browser and `bao` trust, e.g. `https://bao.example.com:8443`. It still wor
 VPN**: the name points to the VPN address and no port is opened on the internet.
 
 1. **DNS record**, OVH control panel > Domain names > the zone > DNS zone > Add an entry > `A`:
-   sub-domain `bao`, target `10.8.0.1` (the VPN address). Some home routers and DNS filters
+   sub-domain `bao`, target **`10.8.0.1`** (the VPN address, not the VPS public IP: the name must
+   only lead somewhere through the VPN). Some home routers and DNS filters
    (Pi-hole, "DNS rebinding protection") hide answers with private addresses; if the name does not
    resolve on a device, add `10.8.0.1 bao.example.com` to its hosts file.
 2. **OVH API keys** for the DNS-01 challenge, with the smallest rights OVH allows: open
@@ -278,7 +293,11 @@ VPN**: the name points to the VPN address and no port is opened on the internet.
    DELETE  /domain/zone/example.com/*
    ```
    That lets certbot add and remove its temporary TXT record in this one zone and nothing else in
-   the OVH account. The person types the application key, application secret and consumer key at
+   the OVH account. Keep the first line: the certbot-dns-ovh packaged in Ubuntu lists the zones
+   (`GET /domain/zone/`) to find yours, and without it certbot stops with
+   `403 Client Error: Forbidden for url: https://eu.api.ovh.com/1.0/domain/zone/`. OVH cannot add a
+   right to existing keys: create new ones, then run `73-openbao-domain.sh --new-keys`, which asks
+   for them again and replaces the copies in OpenBao and Bitwarden SM. The person types the application key, application secret and consumer key at
    the hidden prompts of `73-openbao-domain.sh`; never in the chat. They are kept in OpenBao
    (`vps-setup-skill/config/certbot`) and Bitwarden SM when enabled; certbot gets them in RAM
    (`/run/vps-setup/ovh.ini`) only during a renewal, through its pre/post hooks.
