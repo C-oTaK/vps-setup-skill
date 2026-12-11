@@ -154,10 +154,15 @@ ob_admin() {
 
 # ob_put <consumer> < JSON object: write config/<consumer> (admin). Values travel on stdin only.
 ob_put() {
+  # Read the JSON first: every ob call runs "docker exec -i", which would swallow stdin
+  # before "kv put -" gets to it (it then fails with: invalid key/value pair "-": EOF).
+  local data; data="$(cat)"
+  [[ -n "$data" ]] || die "ob_put $1: no data on stdin"
   ob_admin
-  ob - secrets list -format=json | jq -e --arg m "$OB_MOUNT/" 'has($m)' >/dev/null \
-    || ob - secrets enable -path="$OB_MOUNT" -version=2 kv >/dev/null
-  ob - kv put -mount="$OB_MOUNT" "config/$1" - >/dev/null || die "Could not write $OB_MOUNT/config/$1"
+  ob - secrets list -format=json </dev/null | jq -e --arg m "$OB_MOUNT/" 'has($m)' >/dev/null \
+    || ob - secrets enable -path="$OB_MOUNT" -version=2 kv </dev/null >/dev/null
+  printf '%s' "$data" | ob - kv put -mount="$OB_MOUNT" "config/$1" - >/dev/null \
+    || die "Could not write $OB_MOUNT/config/$1"
 }
 
 # ob_job_token <consumer> [extra policy HCL]: policy + periodic token for one job (created once).
