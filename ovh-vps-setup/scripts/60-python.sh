@@ -28,7 +28,9 @@ grep -q "conda activate dev" ~/.zshrc || echo "conda activate dev" >> ~/.zshrc
 home="$(getent passwd "$U" | cut -d: -f6)"
 write_file /etc/cron.monthly/conda-clean 0755 <<CONF || (( $? == 1 ))
 #!/bin/sh
-[ -x "$home/miniforge3/bin/conda" ] && runuser -u "$U" -- "$home/miniforge3/bin/conda" clean -afy -q >/dev/null 2>&1
+# Errors go to the journal: journalctl -t conda-clean
+[ -x "$home/miniforge3/bin/conda" ] || exit 0
+runuser -u "$U" -- "$home/miniforge3/bin/conda" clean -afy -q 2>&1 >/dev/null | logger -t conda-clean
 exit 0
 CONF
 ok "Conda ready. New env per project:  conda create -n <proj> python=3.x"

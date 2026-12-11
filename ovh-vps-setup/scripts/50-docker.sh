@@ -48,6 +48,7 @@ docker network inspect secrets &>/dev/null || docker network create --internal s
 rm -f /etc/cron.weekly/docker-prune
 
 had_hello=0; docker image inspect hello-world &>/dev/null && had_hello=1
-docker run --rm hello-world >/dev/null && ok "Docker works: $(docker --version)"
+docker run --rm hello-world >/dev/null || die "Docker test container failed: journalctl -u docker"
+ok "Docker works: $(docker --version)"
 (( had_hello )) || docker image rm hello-world >/dev/null || warn "Could not remove the hello-world test image."
 docker compose version

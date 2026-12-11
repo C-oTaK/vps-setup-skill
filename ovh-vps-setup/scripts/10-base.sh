@@ -110,7 +110,8 @@ if [[ "${TRIM_SERVICES:-yes}" == yes ]]; then
     else
       info "Removing snapd (no snaps in use)"
       if DEBIAN_FRONTEND=noninteractive apt-get purge -y -q snapd >/dev/null; then
-        rm -rf /var/cache/snapd /var/lib/snapd /snap
+        rm -rf /var/cache/snapd /var/lib/snapd /snap 2>/dev/null \
+          || warn "snapd removed, but some snap files are still in use; they go after a reboot (then: rm -rf /snap /var/lib/snapd)."
       else
         warn "Could not remove snapd; left as it is."
       fi
