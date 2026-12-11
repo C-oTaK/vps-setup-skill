@@ -65,4 +65,22 @@ write_file /usr/local/bin/bao 0755 <<'CONF' || (( $? == 1 ))
 exec docker exec -i -e BAO_TOKEN -e BAO_ADDR=http://127.0.0.1:8200 openbao bao "$@"
 CONF
 install -m 0755 "$SKILL_DIR/scripts/bao-unseal.sh" /usr/local/bin/bao-unseal
+
+# The audit log (enabled by 71-openbao-init.sh) grows with every request: rotate it weekly, keep
+# 8 compressed weeks. SIGHUP makes OpenBao reopen the file.
+write_file /etc/logrotate.d/openbao-audit 0644 <<CONF || (( $? == 1 ))
+$D/logs/audit.log {
+  weekly
+  rotate 8
+  maxsize 100M
+  compress
+  delaycompress
+  missingok
+  notifempty
+  create 0600 $OB_UID $OB_GID
+  postrotate
+    docker kill -s HUP openbao >/dev/null 2>&1 || true
+  endscript
+}
+CONF
 ok "OpenBao running. Next: sudo ./scripts/71-openbao-init.sh (one time, interactive)."

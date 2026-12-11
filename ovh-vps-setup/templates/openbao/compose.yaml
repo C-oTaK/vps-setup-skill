@@ -11,6 +11,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     read_only: true
     tmpfs: [/tmp]
+    mem_limit: 512m                # idle use is about 100 MB
+    pids_limit: 256
     environment:
       BAO_ADDR: http://127.0.0.1:8200
     ports:
@@ -24,9 +26,11 @@ services:
     networks: [default, secrets]
     healthcheck:
       test: ["CMD", "bao", "status"]   # exit 2 (sealed) counts as unhealthy, on purpose
-      interval: 30s
+      interval: 2m
       timeout: 5s
       retries: 3
+      start_period: 30s
+      start_interval: 5s
 networks:
   secrets:
     external: true                 # created by 50-docker.sh, internal (no internet egress)

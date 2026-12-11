@@ -81,4 +81,36 @@ fs.suid_dumpable = 0
 vm.swappiness = 10
 CONF
 sysctl --system >/dev/null
+
+# Journal: capped so logs never fill the disk (the default allows up to 4 GB). Compressed, so
+# 500M is still months of history.
+write_file /etc/systemd/journald.conf.d/90-vps-setup.conf 0644 <<CONF && systemctl restart systemd-journald || (( $? == 1 ))
+[Journal]
+Compress=yes
+SystemMaxUse=${JOURNAL_MAX_USE:-500M}
+CONF
+
+# Services a headless VPS never uses (only those present on the image). Saves RAM and background
+# CPU. snapd is removed only when no real snap is installed.
+if [[ "${TRIM_SERVICES:-yes}" == yes ]]; then
+  for u in multipathd.service multipathd.socket ModemManager.service udisks2.service \
+           apport.service motd-news.timer; do
+    if systemctl cat "$u" &>/dev/null && systemctl is-enabled --quiet "$u" 2>/dev/null; then
+      systemctl disable --now "$u" &>/dev/null && info "Disabled $u" || warn "Could not disable $u"
+    fi
+  done
+  if command -v snap &>/dev/null; then
+    if snap list 2>/dev/null | awk 'NR>1 && $1 !~ /^(core[0-9]*|snapd|bare|lxd-installer)$/' | grep -q .; then
+      info "Snaps in use: keeping snapd."
+    else
+      info "Removing snapd (no snaps in use)"
+      if DEBIAN_FRONTEND=noninteractive apt-get purge -y -q snapd >/dev/null; then
+        rm -rf /var/cache/snapd /var/lib/snapd /snap
+      else
+        warn "Could not remove snapd; left as it is."
+      fi
+    fi
+  fi
+fi
+apt-get clean
 ok "Base system ready"

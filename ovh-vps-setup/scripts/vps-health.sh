@@ -23,6 +23,12 @@ if   (( use >= 90 )); then errors+=("Disk / is ${use}% full.")
 elif (( use >= 80 )); then warnings+=("Disk / is ${use}% full.")
 fi
 
+# Memory: what is left for new work, and swap in use (a sign the server is short of RAM).
+avail="$(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{print int(a*100/t)}' /proc/meminfo)"
+swap="$(awk '/SwapTotal/{t=$2} /SwapFree/{f=$2} END{print (t ? int((t-f)*100/t) : 0)}' /proc/meminfo)"
+(( avail >= 10 )) || warnings+=("Only ${avail}% of RAM available (\`docker stats --no-stream\`).")
+(( swap < 50 ))   || warnings+=("Swap ${swap}% used: the server is short of RAM.")
+
 # Failed systemd units
 failed="$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | xargs)"
 [[ -z "$failed" ]] || errors+=("Failed services: $failed")

@@ -43,11 +43,15 @@ usermod -aG docker "$CLAUDE_USER"
 # Shared network that projects join to reach OpenBao (internal: no internet egress through it).
 docker network inspect secrets &>/dev/null || docker network create --internal secrets
 
-# Weekly cleanup of dangling images/build cache.
+# Weekly cleanup: stopped containers, unused networks and build cache older than a week, and
+# images no container uses that are older than 30 days (a stack brought down pulls or builds again).
 write_file /etc/cron.weekly/docker-prune 0755 <<'CONF' || (( $? == 1 ))
 #!/bin/sh
 docker system prune -f --filter "until=168h" >/dev/null 2>&1
+docker image prune -af --filter "until=720h" >/dev/null 2>&1
+exit 0
 CONF
 
 docker run --rm hello-world >/dev/null && ok "Docker works: $(docker --version)"
+docker image rm hello-world >/dev/null 2>&1 || true
 docker compose version

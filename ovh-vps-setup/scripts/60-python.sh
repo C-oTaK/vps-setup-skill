@@ -21,6 +21,14 @@ fi
 ~/miniforge3/bin/conda update -y -n base --all -q
 ~/miniforge3/bin/conda env list | grep -q "^dev " || ~/miniforge3/bin/conda create -y -q -n dev python pip
 grep -q "conda activate dev" ~/.zshrc || echo "conda activate dev" >> ~/.zshrc
+~/miniforge3/bin/conda clean -afy -q >/dev/null   # downloaded packages and tarballs: not needed once installed
 ~/miniforge3/envs/dev/bin/python --version
 '
+# Monthly: drop conda's package cache again (it grows with every env created or updated).
+home="$(getent passwd "$U" | cut -d: -f6)"
+write_file /etc/cron.monthly/conda-clean 0755 <<CONF || (( $? == 1 ))
+#!/bin/sh
+[ -x "$home/miniforge3/bin/conda" ] && runuser -u "$U" -- "$home/miniforge3/bin/conda" clean -afy -q >/dev/null 2>&1
+exit 0
+CONF
 ok "Conda ready. New env per project:  conda create -n <proj> python=3.x"
