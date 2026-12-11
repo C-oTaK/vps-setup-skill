@@ -147,17 +147,23 @@ ob_admin() {
   if [[ -s "$OB_SETUP_TOKEN" ]]; then BAO_TOKEN="$(<"$OB_SETUP_TOKEN")"
     ob - token lookup >/dev/null 2>&1 || BAO_TOKEN=""
   fi
-  [[ -n "$BAO_TOKEN" ]] || { read -rsp "OpenBao admin token (hidden): " BAO_TOKEN; echo; }
+  # From the terminal: stdin may be a pipe already read (ob_put).
+  [[ -n "$BAO_TOKEN" ]] || { read -rsp "OpenBao admin token (hidden): " BAO_TOKEN </dev/tty; echo; }
   export BAO_TOKEN
   ob - token lookup >/dev/null 2>&1 || die "That OpenBao token does not work."
 }
 
 # ob_put <consumer> < JSON object: write config/<consumer> (admin). Values travel on stdin only.
 ob_put() {
+  # Read the JSON first: every ob call runs "docker exec -i", which would swallow stdin
+  # before "kv put -" gets to it (it then fails with: invalid key/value pair "-": EOF).
+  local data; data="$(cat)"
+  [[ -n "$data" ]] || die "ob_put $1: no data on stdin"
   ob_admin
-  ob - secrets list -format=json | jq -e --arg m "$OB_MOUNT/" 'has($m)' >/dev/null \
-    || ob - secrets enable -path="$OB_MOUNT" -version=2 kv >/dev/null
-  ob - kv put -mount="$OB_MOUNT" "config/$1" - >/dev/null || die "Could not write $OB_MOUNT/config/$1"
+  ob - secrets list -format=json </dev/null | jq -e --arg m "$OB_MOUNT/" 'has($m)' >/dev/null \
+    || ob - secrets enable -path="$OB_MOUNT" -version=2 kv </dev/null >/dev/null
+  printf '%s' "$data" | ob - kv put -mount="$OB_MOUNT" "config/$1" - >/dev/null \
+    || die "Could not write $OB_MOUNT/config/$1"
 }
 
 # ob_job_token <consumer> [extra policy HCL]: policy + periodic token for one job (created once).

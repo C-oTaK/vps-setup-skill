@@ -14,3 +14,12 @@ listener "tcp" {
   address     = "0.0.0.0:8200"
   tls_disable = 1
 }
+
+# Audit log, declared here: OpenBao >= 2.4 refuses "bao audit enable" through the API.
+# Applied when OpenBao becomes active (after unseal) and on SIGHUP; rotated by logrotate.
+audit "file" "file" {
+  description = "Audit log, rotated weekly by /etc/logrotate.d/openbao-audit"
+  options {
+    file_path = "/openbao/logs/audit.log"
+  }
+}
