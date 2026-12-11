@@ -189,12 +189,13 @@ BAO_TOKEN="$(cat /etc/vps-setup/tokens/backup)" BAO_ADDR=http://127.0.0.1:8200 \
 rclone config --config /run/vps-setup/rclone.conf
 ```
 
-What is needed to restore: a snapshot + the seal key (auto-unseal) or 3 unseal keys (manual), from
-the password manager, + the crypt passwords if it comes from Drive. The seal key is never part of
-the backup. Restore drill (do it once):
-```bash
-BAO_TOKEN=<admin token> bao operator raft snapshot restore -force /openbao/backup/<file>.snap
-```
+Restoring is documented step by step, in plain words, in [RESTORE.md](RESTORE.md): same server,
+disaster recovery on a fresh VPS, from the crypt remote with only the two crypt passwords, and a safe
+periodic restore drill. In short, a restore needs a snapshot + the **original** keys (the seal key
+with auto-unseal, or 3 of the 5 unseal keys), from the password manager, + the crypt passwords if it
+comes from Drive. The seal key is never part of the backup. Do the drill (RESTORE.md, section E)
+once after setup and every few months. `sudo vps-backup-verify` checks in one command that the
+offsite copy can be read and is intact.
 
 ### 5. After a reboot
 With auto-unseal OpenBao unlocks itself. With manual unseal run `bao-unseal` and enter 3 of the 5
