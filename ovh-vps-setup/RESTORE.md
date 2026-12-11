@@ -280,12 +280,12 @@ unset BAO_TOKEN
 # 3. list the Drive folder: readable names prove the crypt passwords work
 rclone --config /run/vps-setup/rclone.conf ls gdrive-crypt:openbao
 # 4. download the newest snapshot and its fingerprint into a temporary folder
-T="$(mktemp -d)"
+T="$(mktemp -d /run/vps-setup/verify.XXXXXX)"   # in RAM
 rclone --config /run/vps-setup/rclone.conf copy gdrive-crypt:openbao "$T" --include "<snapshot>" --include "<snapshot>.sha256"
 # 5. compare the fingerprint: must print "<snapshot>: OK"
 ( cd "$T" && sha256sum -c <snapshot>.sha256 )
 # 6. erase the config and the download
-shred -u /run/vps-setup/rclone.conf; rm -rf "$T"
+find "$T" -type f -exec shred -u {} +; shred -u /run/vps-setup/rclone.conf; rm -rf "$T"
 ```
 
 ---

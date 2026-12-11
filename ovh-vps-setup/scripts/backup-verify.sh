@@ -12,8 +12,8 @@ source /etc/openbao-backup/backup.env
 
 install -d -m 700 /run/vps-setup
 RCONF="$(mktemp /run/vps-setup/verify-rclone.XXXXXX)"
-TMP="$(mktemp -d)"
-trap 'shred -u "$RCONF" 2>/dev/null || rm -f "$RCONF"; rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d /run/vps-setup/verify.XXXXXX)"   # RAM (tmpfs), not disk: the snapshot is secret data
+trap 'shred -u "$RCONF" 2>/dev/null || rm -f "$RCONF"; find "$TMP" -type f -exec shred -u {} + 2>/dev/null; rm -rf "$TMP"' EXIT
 
 export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN
 BAO_TOKEN="$(cat /etc/vps-setup/tokens/backup)"
