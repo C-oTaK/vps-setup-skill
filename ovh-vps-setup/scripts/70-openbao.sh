@@ -66,7 +66,7 @@ exec docker exec -i -e BAO_TOKEN -e BAO_ADDR=http://127.0.0.1:8200 openbao bao "
 CONF
 install -m 0755 "$SKILL_DIR/scripts/bao-unseal.sh" /usr/local/bin/bao-unseal
 
-# The audit log (enabled by 71-openbao-init.sh) grows with every request: rotate it weekly, keep
+# The audit log (declared in openbao.hcl) grows with every request: rotate it weekly, keep
 # 8 compressed weeks, or sooner past 100M (logrotate runs daily). SIGHUP makes OpenBao reopen the
 # file; if it fails, logrotate exits non-zero so logrotate.service fails and the health check reports it.
 write_file /etc/logrotate.d/openbao-audit 0644 <<CONF || (( $? == 1 ))

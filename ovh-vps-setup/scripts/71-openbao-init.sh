@@ -58,7 +58,13 @@ ok "Unsealed"
 [[ -n "$BAO_TOKEN" ]] || { read -rsp "Root token (input hidden): " BAO_TOKEN; echo; }
 export BAO_TOKEN
 bao secrets list -format=json | jq -e '."secret/"' >/dev/null || bao secrets enable -path=secret kv-v2
-bao audit list -format=json | jq -e '."file/"' >/dev/null || bao audit enable file file_path=/openbao/logs/audit.log
+# The audit device is declared in openbao.hcl (OpenBao >= 2.4 refuses to create one through the API).
+# OpenBao applies it on unseal; a SIGHUP picks it up if the config was updated while OpenBao ran.
+if ! bao audit list -format=json | jq -e '."file/"' >/dev/null; then
+  docker kill -s HUP openbao >/dev/null; sleep 3
+  bao audit list -format=json | jq -e '."file/"' >/dev/null \
+    || die "Audit log not on: check the audit \"file\" block in /opt/openbao/config/openbao.hcl (rerun 70-openbao.sh) and: docker logs openbao"
+fi
 
 # --- Server settings and job tokens (vps-setup-skill/config/...) -----------------------------------
 install -d -m 700 /etc/vps-setup
