@@ -37,9 +37,10 @@ fi
 admin_proven() {
   [[ -n "$ADMIN_USER" ]] || return 1
   [[ "${SUDO_USER:-}" == "$ADMIN_USER" ]] && return 0
-  local since; since="$(sed -n 's/^done=//p' /var/lib/vps-setup/steps/30-ssh.done 2>/dev/null)"
-  [[ -n "$since" ]] || return 1
-  journalctl -q -u ssh -u sshd --since "$since" 2>/dev/null | grep -q "Accepted publickey for $ADMIN_USER "
+  # journalctl takes "@<epoch>"; the ISO date with a "T" is not accepted by every systemd.
+  local since; since="$(sed -n 's/^epoch=//p' /var/lib/vps-setup/steps/30-ssh.done 2>/dev/null)"
+  [[ "$since" =~ ^[0-9]+$ ]] || return 1
+  journalctl -q -u ssh -u sshd --since "@$since" 2>/dev/null | grep -q "Accepted publickey for $ADMIN_USER "
 }
 if id ubuntu &>/dev/null; then
   if [[ -z "$ADMIN_USER" ]]; then
@@ -47,7 +48,8 @@ if id ubuntu &>/dev/null; then
   elif ! admin_proven; then
     warn "Account 'ubuntu' kept (locked) until a login as $ADMIN_USER is seen. Log in as $ADMIN_USER, then: sudo vps-setup rerun 99-finish"
   elif pgrep -u ubuntu >/dev/null; then
-    warn "Account 'ubuntu' still has open sessions. Close them (log out), then: sudo vps-setup rerun 99-finish"
+    warn "Account 'ubuntu' still has open sessions (likely the one you started the install from)."
+    warn "Log out of them, log in as $ADMIN_USER on port $SSH_PORT, then: sudo vps-setup rerun 99-finish"
   else
     deluser --remove-home ubuntu >/dev/null 2>&1 || userdel -r ubuntu 2>/dev/null || warn "Could not delete 'ubuntu' (still locked)."
     id ubuntu &>/dev/null || ok "OVH's 'ubuntu' account deleted (your login $ADMIN_USER works)."

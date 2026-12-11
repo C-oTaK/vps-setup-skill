@@ -29,7 +29,7 @@ step_ok()   { [[ " ${STEPS[*]} " == *" $1 "* ]] || die "Unknown step '$1'. Steps
 is_done()   { [[ -f "$STATE/$1.done" ]]; }
 mark_done() { # step [how]
   install -d -m 755 "$STATE"   # not secret: lets status run without sudo
-  printf 'done=%s\nhow=%s\nversion=%s\n' "$(date -Is)" "${2:-run}" \
+  printf 'done=%s\nepoch=%s\nhow=%s\nversion=%s\n' "$(date -Is)" "$(date +%s)" "${2:-run}" \
     "$(git -C "$SKILL_DIR" describe --tags --always 2>/dev/null || echo unknown)" > "$STATE/$1.done"
 }
 next_step() { local s; for s in "${STEPS[@]}"; do is_done "$s" || { echo "$s"; return 0; }; done; return 1; }
