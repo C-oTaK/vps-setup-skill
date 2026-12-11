@@ -10,6 +10,7 @@ BACKUP_RCLONE_REMOTE="$BACKUP_RCLONE_REMOTE"
 BACKUP_REMOTE_DAYS="$BACKUP_REMOTE_DAYS"
 CONF
 install -m 0750 "$SKILL_DIR/scripts/openbao-backup.sh" /usr/local/sbin/openbao-backup
+install -m 0750 "$SKILL_DIR/scripts/backup-verify.sh" /usr/local/sbin/vps-backup-verify   # offsite readability check
 
 write_file /etc/systemd/system/openbao-backup.service 0644 <<'CONF' || (( $? == 1 ))
 [Unit]
