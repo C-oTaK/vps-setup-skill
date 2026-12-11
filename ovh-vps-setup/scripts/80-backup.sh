@@ -43,8 +43,12 @@ if [[ -s "$NEW_RCONF" ]]; then
   if [[ -n "${BACKUP_RCLONE_REMOTE:-}" ]]; then
     rname="${BACKUP_RCLONE_REMOTE%%:*}"
     grep -qxF "[$rname]" "$NEW_RCONF" || die "$NEW_RCONF has no remote [$rname] (BACKUP_RCLONE_REMOTE=$BACKUP_RCLONE_REMOTE). Add it with: rclone config --config $NEW_RCONF (SKILL.md section 4), then re-run 80-backup.sh. File kept."
-    grep -A3 -xF "[$rname]" "$NEW_RCONF" | grep -qx 'type = crypt' \
-      || warn "Remote [$rname] is not of type crypt: the snapshots would go to Drive unencrypted."
+    section="$(awk -v h="[$rname]" '$0 == h {on=1; next} /^\[/ {on=0} on' "$NEW_RCONF")"
+    grep -qx 'type = crypt' <<<"$section" \
+      || die "Remote [$rname] is not of type crypt: the snapshots would go to Drive unencrypted. File kept."
+    under="$(sed -n 's/^remote = \([^:]*\):.*/\1/p' <<<"$section")"
+    [[ -n "$under" ]] && grep -qxF "[$under]" "$NEW_RCONF" \
+      || die "Crypt remote [$rname] wraps '${under:-?}', which is not in $NEW_RCONF (expected e.g. remote = gdrive:vps-backups and a [gdrive] remote). File kept."
   fi
   jq -Rs '{rclone_conf: .}' < "$NEW_RCONF" | ob_put backup
   [[ "$(ob_get backup rclone_conf)" == "$(<"$NEW_RCONF")" ]] || die "rclone config read back from OpenBao differs; file kept."

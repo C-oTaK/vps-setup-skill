@@ -60,12 +60,21 @@ export BAO_TOKEN
 bao secrets list -format=json | jq -e '."secret/"' >/dev/null || bao secrets enable -path=secret kv-v2
 # The audit device is declared in openbao.hcl (OpenBao >= 2.4 refuses to create one through the API).
 # OpenBao applies it on unseal; a SIGHUP picks it up if the config was updated while OpenBao ran.
-if ! bao audit list -format=json | jq -e '."file/"' >/dev/null; then
+# audit_on: 0 = file/ is on, 1 = no such device; any other error from bao stops the script.
+audit_on() {
+  local out
+  out="$(bao audit list -format=json 2>&1)" || true   # exits non-zero when no device is enabled
+  jq -e '."file/"' <<<"$out" >/dev/null 2>&1 && return 0
+  jq -e 'type == "object"' <<<"$out" >/dev/null 2>&1 && return 1
+  grep -qi "no audit devices" <<<"$out" && return 1
+  die "bao audit list failed: $out"
+}
+if ! audit_on; then
   docker kill -s HUP openbao >/dev/null
   for _ in {1..15}; do   # the reload is asynchronous: give it up to 30 s
-    sleep 2; bao audit list -format=json | jq -e '."file/"' >/dev/null && break
+    sleep 2; audit_on && break
   done
-  bao audit list -format=json | jq -e '."file/"' >/dev/null \
+  audit_on \
     || die "Audit log not on: check the audit \"file\" block in /opt/openbao/config/openbao.hcl (rerun 70-openbao.sh) and: docker logs openbao"
 fi
 

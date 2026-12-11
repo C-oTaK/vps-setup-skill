@@ -113,6 +113,9 @@ sed -i "s#^cert = .*#cert = $LE_DIR/cert.pem#; s#^key  = .*#key  = $LE_DIR/key.p
 systemctl restart stunnel@openbao   # 72-vpn.sh keeps these paths on later runs
 /etc/letsencrypt/renewal-hooks/pre/10-ovh-ini
 certbot renew --dry-run --cert-name "$OPENBAO_DOMAIN" >/dev/null 2>&1 \
-  && ok "Renewal dry run passed" || warn "certbot renew --dry-run failed: check before the certificate expires."
+  && ok "Renewal dry run passed" || {
+    # With --new-keys this dry run is the only test of the new keys when a certificate exists.
+    [[ $NEW_KEYS == yes ]] && { /etc/letsencrypt/renewal-hooks/post/10-ovh-ini; die "certbot renew --dry-run failed with the new OVH keys: check their rights (SKILL.md section 8) and rerun with --new-keys. Log: /var/log/letsencrypt/letsencrypt.log"; }
+    warn "certbot renew --dry-run failed: check before the certificate expires."; }
 /etc/letsencrypt/renewal-hooks/post/10-ovh-ini
 ok "OpenBao on the VPN: https://$OPENBAO_DOMAIN:8443 (Let's Encrypt, renewed by certbot.timer)"
