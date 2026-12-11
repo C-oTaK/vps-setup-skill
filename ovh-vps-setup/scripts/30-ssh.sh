@@ -101,4 +101,4 @@ if ufw_active && [[ "$SSH_PORT" != 22 ]]; then
   ufw delete limit 22/tcp &>/dev/null || true; ufw delete allow 22/tcp &>/dev/null || true
 fi
 ok "SSH hardened on port $SSH_PORT. Keep this session open until one more fresh login works."
-echo "Laptop ~/.ssh/config tip:  Host vps / HostName <ip> / Port $SSH_PORT / User $ME"
+echo "Your computer's ~/.ssh/config tip:  Host vps / HostName <ip> / Port $SSH_PORT / User $ME"

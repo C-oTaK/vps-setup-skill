@@ -51,7 +51,7 @@ check for each. Rules for you:
 - Skip the steps for features they turned off. At each step, explain what it is and why it is
   needed, wait for them to say it is done, then verify it.
 - Run `scripts/prepare-check.sh` yourself for the non-secret checks (no flags, `--host <ip>`) when
-  you have a shell on their laptop. For the secret checks (`--ovh`, `--google`, `--discord`,
+  you have a shell on their computer. For the secret checks (`--ovh`, `--google`, `--discord`,
   `--bws`), ask them to run it in their own terminal and tell you the PASS/FAIL lines, never the
   values.
 - Do not move on while a check shows FAIL.
@@ -169,7 +169,7 @@ Either `./scripts/install.sh` as root (already `sudo -i` from step 1), or one at
 
 After step 30, log in as `ADMIN_USER` on `SSH_PORT` and become root with `sudo -i` (all scripts and
 helpers below run as root). Then remove OVH's default user: `deluser --remove-home ubuntu`.
-Laptop `~/.ssh/config`: `Host vps`, `HostName <ip>`, `Port <port>`, `User <ADMIN_USER>`.
+Your computer's `~/.ssh/config`: `Host vps`, `HostName <ip>`, `Port <port>`, `User <ADMIN_USER>`.
 
 ### 3. GitHub access for claude
 `20-users.sh` prints `~claude/.ssh/id_ed25519_github.pub`. Recommend adding it as a **deploy key**
@@ -178,7 +178,7 @@ accepts that it opens every repo of the account. Test: `sudo -iu claude ssh -T g
 
 ### 4. Google Drive backup (rclone crypt)
 Snapshots are a few KB to a few MB, so Drive's free 15 GB is plenty. On a headless server:
-1. On the laptop (rclone installed): `rclone authorize "drive"` and copy the token it prints.
+1. On your computer (rclone installed): `rclone authorize "drive"` and copy the token it prints.
 2. On the VPS, write the config in RAM: `install -d -m 700 /run/vps-setup && rclone config --config /run/vps-setup/rclone.conf`
    - new remote `gdrive`, type `drive`, scope `drive.file`, answer **No** to auto config, paste the token.
    - new remote `gdrive-crypt`, type `crypt`, remote `gdrive:vps-backups`, generate strong passwords.
@@ -261,18 +261,18 @@ If OVH's Edge Network Firewall is on, allow `VPN_PROTO`/`VPN_PORT` there too.
 
 Devices: one profile per device, so a lost device can be cut off alone.
 ```bash
-vpn-client add laptop        # writes ~<ADMIN_USER>/vpn-clients/laptop.ovpn (holds that device's key)
-scp -P <SSH_PORT> <ADMIN_USER>@<ip>:vpn-clients/laptop.ovpn .   # from the laptop
-shred -u ~<ADMIN_USER>/vpn-clients/laptop.ovpn                  # then on the server
+vpn-client add pc            # writes ~<ADMIN_USER>/vpn-clients/pc.ovpn (holds that device's key)
+scp -P <SSH_PORT> <ADMIN_USER>@<ip>:vpn-clients/pc.ovpn .   # from your computer
+shred -u ~<ADMIN_USER>/vpn-clients/pc.ovpn                  # then on the server
 vpn-client list
-vpn-client renew laptop      # certificate close to expiry: new profile, old one revoked
-vpn-client revoke laptop     # lost or retired device
+vpn-client renew pc          # certificate close to expiry: new profile, old one revoked
+vpn-client revoke pc         # lost or retired device
 ```
 Import the `.ovpn` in any OpenVPN client: OpenVPN Connect, the `openvpn` package, NetworkManager,
 Tunnelblick or OpenVPN for Android. Treat the file like a private key (password manager or an
 encrypted disk), or keep it in Bitwarden SM, where `vpn-client` saves it when enabled.
 
-Using OpenBao through the tunnel, from the laptop:
+Using OpenBao through the tunnel, from your computer:
 ```bash
 scp -P <SSH_PORT> <ADMIN_USER>@<ip>:/etc/openvpn/server/ca.crt ~/.config/vps-vpn-ca.crt
 export BAO_ADDR=https://10.8.0.1:8443 BAO_CACERT=~/.config/vps-vpn-ca.crt
@@ -319,7 +319,7 @@ VPN**: the name points to the VPN address and no port is opened on the internet.
    run `73-openbao-domain.sh`. It gets the certificate, installs it for stunnel and checks a renewal
    dry run. `certbot.timer` renews it; its deploy hook restarts stunnel.
 
-On the laptop, with the VPN up: `export BAO_ADDR=https://bao.example.com:8443` (no `BAO_CACERT`
+On your computer, with the VPN up: `export BAO_ADDR=https://bao.example.com:8443` (no `BAO_CACERT`
 needed). The VPN itself keeps using its private CA.
 
 Privacy: every Let's Encrypt certificate is published in public Certificate Transparency logs, so

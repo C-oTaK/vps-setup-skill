@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that everything the install needs is ready, before anything changes on the server.
-# Runs on your laptop (macOS or Linux, bash 3.2+) or on the VPS. Read-only: it never writes to
+# Runs on your computer (Linux, WSL on Windows, or macOS; bash 3.2+) or on the VPS. Read-only: it never writes to
 # OVH, Google, Discord or Bitwarden, and it never prints a secret.
 #
 #   prepare-check.sh [--config FILE] [--host IP] [--user ubuntu] [--ubuntu 26.04] [--arch x86_64]
@@ -18,7 +18,7 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-CONFIG="$HERE/../config.env"; HOST=""; HOST_USER="ubuntu"; UBUNTU=""; ARCH="x86_64"
+CONFIG="$HERE/../config.env"; HOST=""; HOST_USER="ubuntu"; UBUNTU=""; ARCH=""
 DO_OVH=no; DO_GOOGLE=no; DO_DISCORD=no; DO_BWS=no
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -186,11 +186,12 @@ section "Download sources the install uses"
 CODENAME=""
 # On the VPS (the skill lives in /opt/vps-setup-skill) check its own release; elsewhere --ubuntu.
 if [[ -z "$UBUNTU" && "$HERE" == /opt/vps-setup-skill/* && -r /etc/os-release ]]; then
-  CODENAME="$(. /etc/os-release; echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")"; ARCH="$(uname -m)"
+  CODENAME="$(. /etc/os-release; echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")"; ARCH="${ARCH:-$(uname -m)}"
 else
   case "${UBUNTU:-26.04}" in 24.04) CODENAME=noble ;; 26.04) CODENAME=resolute ;;
     *) warn "Unknown Ubuntu version '$UBUNTU': Docker repo not checked." ;; esac
 fi
+ARCH="${ARCH:-x86_64}"
 head_ok() { curl -fsSIL --max-time 20 -o /dev/null "$1"; }
 if ! have curl; then
   fail "curl is missing: cannot check downloads."
@@ -269,6 +270,7 @@ sha1hex() { if have openssl; then openssl dgst -sha1 | awk '{print $NF}'; else s
 ovh_get() { # ovh_get PATH -> body on stdout, HTTP code in $TMP/ovh.code. Keys in AK/AS/CK.
   local url ts sig cfg="$TMP/ovh.curl"
   url="https://$(ovh_host)/1.0$1"
+  rm -f "$TMP/ovh.code" "$TMP/ovh.body"   # a failed call must not leave the previous answer
   ts="$(curl -fsS --max-time 20 "https://$(ovh_host)/1.0/auth/time")" || return 1
   sig="\$1\$$(printf '%s+%s+GET+%s++%s' "$AS" "$CK" "$url" "$ts" | sha1hex)"
   { kv_line url "$url"
@@ -390,7 +392,9 @@ fi
 # --- The VPS -----------------------------------------------------------------------------------------
 if [[ -n "$HOST" ]]; then
   section "VPS $HOST_USER@$HOST"
-  if out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new \
+  # The host key must already be known: a first, interactive ssh by the person accepts it, so a
+  # spoofed address is not trusted silently.
+  if out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
         "$HOST_USER@$HOST" '. /etc/os-release; echo "$PRETTY_NAME"; uname -m; sudo -n true 2>/dev/null && echo SUDO_OK' 2>&1)"; then
     pass "SSH with your key works: $(sed -n 1p <<<"$out") ($(sed -n 2p <<<"$out"))"
     grep -q SUDO_OK <<<"$out" && pass "$HOST_USER has sudo without a password (OVH default)" \
@@ -398,6 +402,8 @@ if [[ -n "$HOST" ]]; then
     grep -qE 'Ubuntu (24|26)\.04' <<<"$out" || warn "Not Ubuntu 24.04 or 26.04: untested."
   else
     fail "Cannot SSH to $HOST_USER@$HOST with your key: $(tail -1 <<<"$out")"
+    grep -qiE 'host key verification failed|no .* host key is known' <<<"$out" \
+      && info "New server: run  ssh $HOST_USER@$HOST  once in your terminal, accept its key (compare the fingerprint with the one in OVH's KVM console if you can), then run this again."
   fi
 fi
 

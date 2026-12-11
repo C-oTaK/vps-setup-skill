@@ -8,7 +8,7 @@ Follow the steps in order, with Claude guiding you. Skip a step when you turned 
 Every step ends with a "Check it" line. Do not move on while a check shows `[FAIL]`.
 
 > **Rules for secrets**
-> - Every secret is created in a browser or on your laptop, and saved at once in your password
+> - Every secret is created in a browser or on your computer, and saved at once in your password
 >   manager.
 > - A secret is typed only at a hidden prompt, in your own terminal.
 > - Never paste a secret in a chat with Claude. Claude only needs the PASS or FAIL lines.
@@ -23,30 +23,35 @@ In your password manager:
 - The two Discord webhook URLs (with alerts).
 - The Bitwarden access token (with Bitwarden).
 
-On your laptop: the skill folder, a `config.env`, and an SSH key. On OVH: a VPS and, with a
+On your computer: the skill folder, a `config.env`, and an SSH key. On OVH: a VPS and, with a
 domain, one DNS record.
 
-## 1. Get the skill on your laptop
+## 1. Get the skill on your computer
 
 The skill is in a private GitHub repository. Clone it with your own GitHub access. This copies the
-files to your laptop.
+files to your computer.
 
 ```bash
 git clone git@github.com:<owner>/vps-setup-skill.git
 cd vps-setup-skill/ovh-vps-setup
 ```
 
-You need these tools on the laptop: `ssh`, `curl`, `jq`, `dig`, `rclone` (only for Drive) and
+You need these tools on your computer: `ssh`, `curl`, `jq`, `dig`, `rclone` (only for Drive) and
 `bws` (optional, only for Bitwarden).
 
 | System | Install |
 |---|---|
+| Windows | Use WSL (Ubuntu): run every command of this guide in the WSL terminal, then as for Linux below |
 | macOS | `brew install jq rclone` (`dig` ships with macOS) |
 | Linux | `sudo apt install jq dnsutils`, and rclone from <https://rclone.org/install/> |
 
+On Windows, WSL has its own `~/.ssh` folder, separate from Windows: create and use the SSH key
+inside WSL. When a command opens a browser (`rclone authorize`), the Windows browser is used; if
+nothing opens, copy the link it prints into the browser.
+
 **Check it:** `command -v ssh curl jq dig` prints four paths.
 
-## 2. An SSH key on your laptop
+## 2. An SSH key on your computer
 
 The VPS lets you in with a key, not a password. This command shows your public key if you have one.
 
@@ -170,7 +175,7 @@ in the first run). In the Google Cloud console (<https://console.cloud.google.co
 6. Clients > Create client > type **Desktop app**. Copy the client ID and client secret to your
    password manager.
 
-On your laptop, this opens your browser so you can allow access. Replace the two values.
+On your computer, this opens your browser so you can allow access. Replace the two values.
 
 ```bash
 rclone authorize "drive" "<client id>" "<client secret>"
@@ -208,7 +213,7 @@ it can post in the channel. Save it in your password manager.
 The steps are in SKILL.md, section "Bitwarden Secrets Manager setup". Follow them there rather
 than here. Save the access token in your password manager.
 
-**Check it:** if `bws` is installed on your laptop, run the command below. If not, the token is
+**Check it:** if `bws` is installed on your computer, run the command below. If not, the token is
 checked on the VPS by `15-bws.sh`.
 
 ```bash
