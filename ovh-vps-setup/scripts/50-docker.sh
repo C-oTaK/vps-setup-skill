@@ -47,6 +47,7 @@ docker network inspect secrets &>/dev/null || docker network create --internal s
 # prune earlier versions installed.
 rm -f /etc/cron.weekly/docker-prune
 
+had_hello=0; docker image inspect hello-world &>/dev/null && had_hello=1
 docker run --rm hello-world >/dev/null && ok "Docker works: $(docker --version)"
-docker image rm hello-world >/dev/null 2>&1 || true
+(( had_hello )) || docker image rm hello-world >/dev/null || warn "Could not remove the hello-world test image."
 docker compose version
