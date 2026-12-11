@@ -145,7 +145,7 @@ Either `./scripts/install.sh` as root (already `sudo -i` from step 1), or one at
 | `20-users.sh` | creates your login (`ADMIN_USER`) with sudo and asks for its sudo password (hidden; save it in the password manager), creates claude, key for root, oh-my-zsh for all three, prints the claude GitHub public key |
 | `30-ssh.sh` | **lockout risk.** Phase 1 listens on 22 and `SSH_PORT`, root still allowed. The person must log in from a second terminal with `ssh -p <port> <ADMIN_USER>@<ip>` (and run `sudo -v` there) and `ssh -p <port> claude@<ip>` before typing yes; phase 2 then closes 22 and refuses root logins (`ROOT_SSH_LOGIN=no`). Keep the first session open until a fresh login works. |
 | `40-firewall.sh` | UFW + fail2ban |
-| `50-docker.sh` | Docker + hardened daemon + `secrets` network, weekly prune of build cache and unused images (containers and volumes kept) |
+| `50-docker.sh` | Docker + hardened daemon + `secrets` network (no automatic prune: clean up by hand) |
 | `60-python.sh` | Miniforge for claude, package cache cleaned (monthly too) |
 | `70-openbao.sh` | starts OpenBao. With auto-unseal it creates the seal key once and prints it in base64 (or stores it in Bitwarden SM): the person saves it in their password manager (needed for any restore). |
 | `71-openbao-init.sh` | interactive: shows 5 keys (recovery keys with auto-unseal, unseal keys otherwise) + root token **once**, or with Bitwarden SM stores them there without showing them (if storing fails it falls back to showing them). The person stores them in a password manager. Never write them to disk, a chat, or a file. |
