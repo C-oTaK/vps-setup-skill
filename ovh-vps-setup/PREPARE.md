@@ -145,7 +145,9 @@ first line of `--ovh`). Open it:
 
 The rights are `GET /domain/zone/` and `GET`, `POST`, `PUT`, `DELETE` on `/domain/zone/<zone>/*`.
 `GET /domain/zone/` matters: certbot-dns-ovh lists your zones, and without it OVH answers 403. In
-the first run this meant new keys.
+the first run this meant new keys. The link also adds `GET /auth/currentCredential` (read-only: the
+keys read their own rights), so the check can confirm every right. Keys made without it still
+work: the check then tests the read rights only and says so.
 
 - OVH cannot add rights to existing keys. If rights are missing, make new keys.
 - Validity: unlimited, or a date you will remember.

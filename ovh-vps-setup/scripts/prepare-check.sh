@@ -264,9 +264,10 @@ ovh_rights() { # the rights the install needs, one "METHOD PATH" per line
   for m in GET POST PUT DELETE; do echo "$m /domain/zone/$ZONE/*"; done
 }
 ovh_token_url() {
-  local q="" m pth
+  # Plus GET /auth/currentCredential, so these checks can read the keys' rights back.
+  local q="GET=/auth/currentCredential" m pth
   while read -r m pth; do q="$q&$m=$pth"; done < <(ovh_rights)
-  echo "https://$(ovh_host)/createToken/?${q#&}"
+  echo "https://$(ovh_host)/createToken/?$q"
 }
 sha1hex() { if have openssl; then openssl dgst -sha1 | awk '{print $NF}'; else shasum -a 1 | awk '{print $1}'; fi; }
 ovh_get() { # ovh_get PATH -> body on stdout, HTTP code in $TMP/ovh.code. Keys in AK/AS/CK.
@@ -293,7 +294,18 @@ if [[ $DO_OVH == yes ]]; then
     else
       cred="$(ovh_get /auth/currentCredential)"; code="$(cat "$TMP/ovh.code" 2>/dev/null)"
       msg="$(jq -r '.message // empty' <<<"$cred" 2>/dev/null)"
-      if [[ "$code" == 403 && "$msg" =~ [Ii][Pp] ]]; then
+      if [[ "$code" == 403 && "$msg" == *"not been granted"* ]]; then
+        # Keys made without GET /auth/currentCredential (earlier links, or by hand): valid, but their
+        # rights cannot be read back. Test what can be tested without changing anything.
+        ovh_get /domain/zone/ >/dev/null; c1="$(cat "$TMP/ovh.code" 2>/dev/null)"
+        ovh_get "/domain/zone/$ZONE" >/dev/null; c2="$(cat "$TMP/ovh.code" 2>/dev/null)"
+        if [[ "$c1" == 200 && "$c2" == 200 ]]; then
+          pass "Keys work: they list your zones and read zone $ZONE"
+          warn "These keys cannot show their own rights, so POST/PUT/DELETE on /domain/zone/$ZONE/* are not checked here; the install's DNS step and certbot use them. Keys from the link above can be checked fully."
+        else
+          fail "Keys refused: GET /domain/zone/ answered HTTP $c1, GET /domain/zone/$ZONE answered HTTP $c2. They need: $(ovh_rights | tr '\n' ';' | sed 's/;$//'). Make new ones at the link above."
+        fi
+      elif [[ "$code" == 403 && "$msg" =~ [Ii][Pp] ]]; then
         # Keys limited to the VPS's IP (allowed IPs at creation): OVH refuses them from this computer.
         warn "OVH refused the keys from this computer (HTTP 403: $msg). If you limited them to the VPS's IP, that is expected: the install checks them again from the VPS. Otherwise check the three values."
       elif [[ "$code" != 200 ]]; then
