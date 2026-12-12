@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Install the backup job as a systemd timer (daily 03:15 + random delay).
 source "$(dirname "$0")/lib.sh"; require_root; load_config
+# Retention in whole days. Under 2, each run would upload again the files the previous run removed
+# (the copy takes the last 2 days).
+[[ "$BACKUP_LOCAL_DAYS" =~ ^[0-9]+$ ]] || die "BACKUP_LOCAL_DAYS must be a whole number of days (got '$BACKUP_LOCAL_DAYS')."
+[[ -z "${BACKUP_RCLONE_REMOTE:-}" ]] || { [[ "${BACKUP_REMOTE_DAYS:-}" =~ ^[0-9]+$ ]] && (( BACKUP_REMOTE_DAYS >= 2 )); } \
+  || die "BACKUP_REMOTE_DAYS must be a whole number of days, 2 or more (got '${BACKUP_REMOTE_DAYS:-}')."
 
 install -d -m 700 /etc/openbao-backup
 write_file /etc/openbao-backup/backup.env 0600 <<CONF || (( $? == 1 ))

@@ -34,8 +34,12 @@ Each night `openbao-backup` writes three files in `/var/backups/openbao` (the `B
 | `openbao-<stamp>.snap.sha256` | a fingerprint of the snapshot, to detect a damaged copy |
 | `openbao-config-<stamp>.tgz` | OpenBao's own config files (`compose.yaml`, `openbao.hcl`) |
 
-It keeps 14 days on the server and copies them to Google Drive (`gdrive-crypt:openbao`) for 90
-days. On Drive the files and folder names are scrambled by rclone's "crypt" encryption.
+It keeps 14 days on the server (`BACKUP_LOCAL_DAYS`) and copies them to Google Drive
+(`gdrive-crypt:openbao`) for 7 days (`BACKUP_REMOTE_DAYS`). On Drive the files and folder names
+are scrambled by rclone's "crypt" encryption. All the files sit in one folder: the date is in each
+name, so rclone (and `vps-backup-verify`) shows it, but the Drive website does not. Older files go
+to Drive's trash, which Google empties after 30 days; restore one from there if you need a snapshot
+that is no longer in the folder.
 
 **A snapshot alone restores nothing.** It is locked by the keys that were created the day OpenBao
 was first initialized. Creating new keys on a new server does *not* open it. So the restore needs:
