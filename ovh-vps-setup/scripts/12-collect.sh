@@ -71,11 +71,16 @@ if [[ -n "${OPENBAO_DOMAIN:-}" ]] && ! have ovh_ini \
     warn "These keys cannot be used:"; [[ -z "$missing" ]] && warn "  zone $ZONE is not in this OVH account" \
       || while read -r l; do warn "  missing: $l"; done <<<"$missing"
     warn "Make new keys (PREPARE.md step 6), then type them here."
+    # A way out: 73-openbao-domain asks for the keys again if none were kept here.
+    read -rp "Enter = type keys again, 'skip' = go on without them for now: " a </dev/tty
+    if [[ "$a" == skip ]]; then warn "OVH keys skipped: 73-openbao-domain will ask for them."; SKIP_OVH=yes; break; fi
   done
-  printf 'dns_ovh_endpoint = %s\ndns_ovh_application_key = %s\ndns_ovh_application_secret = %s\ndns_ovh_consumer_key = %s\n' \
-    "${OVH_API_ENDPOINT:-ovh-eu}" "$OVH_AK" "$OVH_AS" "$OVH_CK" | collect_put ovh_ini
+  if [[ "${SKIP_OVH:-}" != yes ]]; then
+    printf 'dns_ovh_endpoint = %s\ndns_ovh_application_key = %s\ndns_ovh_application_secret = %s\ndns_ovh_consumer_key = %s\n' \
+      "${OVH_API_ENDPOINT:-ovh-eu}" "$OVH_AK" "$OVH_AS" "$OVH_CK" | collect_put ovh_ini
+    ok "Keys checked (rights and zone). Kept for 73-openbao-domain."
+  fi
   unset OVH_AK OVH_AS OVH_CK
-  ok "Keys checked (rights and zone). Kept for 73-openbao-domain."
 fi
 
 # --- Discord webhooks -----------------------------------------------------------------------------
