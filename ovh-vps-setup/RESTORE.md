@@ -99,18 +99,15 @@ should not happen on the original server.
 docker exec openbao bao status      # "Sealed" must be false (if true: run bao-unseal with manual unseal)
 ```
 
-**A5. Check the job tokens.** Each scheduled job (backup, alerts, VPN...) has its own small token in
-a file. Tokens created *after* the snapshot no longer exist in OpenBao. This loop tests each one:
+**A5. Give the jobs fresh logins.** Each scheduled job (backup, alerts, VPN...) logs in to OpenBao
+with a single-use secret_id kept in `/etc/vps-setup/approle/<job>/`. Those files were made after
+the snapshot, so the restored OpenBao does not know them: every job login now fails. This gives
+every job a new one (it asks your OpenBao admin login, or a token, once):
 ```bash
-for t in /etc/vps-setup/tokens/*; do          # for every token file
-  if BAO_TOKEN="$(cat "$t")" bao token lookup >/dev/null 2>&1; then echo "ok    $t"; else echo "DEAD  $t"; fi
-done
+vps-job-token reset all
 ```
-If you see `DEAD`, re-run step 71 from the folder where you cloned the skill. It only creates what
-is missing, and asks for an admin token:
-```bash
-cd <where you cloned>/ovh-vps-setup/scripts && bash 71-openbao-init.sh
-```
+On a server from before job logins (it still has `/etc/vps-setup/tokens/`), run
+`vps-job-token migrate` instead.
 Finally `systemctl start openbao-backup` again: it must end with `Backup OK`.
 
 ---
@@ -276,10 +273,12 @@ What it does, if you ever need to do it by hand (as root, in bash):
 ```bash
 # 1. a private place in RAM for the rclone config (never on disk)
 install -d -m 700 /run/vps-setup
-# 2. ask OpenBao for the rclone config, using the backup job's own token, and save it in that place
-export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN="$(cat /etc/vps-setup/tokens/backup)"
+# 2. ask OpenBao for the rclone config, as the backup job, and save it in that place
+# (a 1-hour token of the backup job; its single-use login is renewed by this call)
+export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN="$(vps-job-token backup)"
 docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao kv get -mount=vps-setup-skill -field=rclone_conf config/backup \
   > /run/vps-setup/rclone.conf
+docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao token revoke -self   # the token is no longer needed
 unset BAO_TOKEN
 # 3. list the Drive folder: readable names prove the crypt passwords work
 rclone --config /run/vps-setup/rclone.conf ls gdrive-crypt:openbao

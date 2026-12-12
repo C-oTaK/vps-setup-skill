@@ -30,9 +30,20 @@ swap="$(awk '/SwapTotal/{t=$2} /SwapFree/{f=$2} END{print (t ? int((t-f)*100/t) 
 (( avail >= 10 )) || warnings+=("Only ${avail}% of RAM available (\`docker stats --no-stream\`).")
 (( swap < 50 || avail >= 25 )) || warnings+=("Swap ${swap}% used and ${avail}% of RAM available: the server is short of RAM.")
 
-# Failed systemd units
-failed="$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | xargs)"
-[[ -z "$failed" ]] || errors+=("Failed services: $failed")
+# Failed systemd units, each with why it failed (vps-unit-log: status + last log lines, secrets
+# masked). Discord takes about 4000 characters per message: the details share 2400 of them, and
+# past 4 units the rest are only named.
+mapfile -t failed < <(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}')
+if (( ${#failed[@]} > 0 )); then
+  item="Failed services: ${failed[*]}"
+  if command -v vps-unit-log >/dev/null; then
+    per=$(( 2400 / (${#failed[@]} < 4 ? ${#failed[@]} : 4) ))
+    for u in "${failed[@]:0:4}"; do item+=$'\n'"$(vps-unit-log "$u" "$per")"; done
+    (( ${#failed[@]} <= 4 )) || item+=$'\n'"(details of the others: \`journalctl -u <name> -n 30\`)"
+    item+=$'\n'"After fixing: \`systemctl reset-failed\` clears the list."
+  fi
+  errors+=("$item")
+fi
 
 # Everything else the audit checks (certificate expiry, firewall, SSH, VPN...): warnings.
 while IFS= read -r line; do warnings+=("Audit: $line"); done < <(

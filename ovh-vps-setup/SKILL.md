@@ -277,12 +277,13 @@ Two remotes are needed: `gdrive` alone is not enough. The backup writes to `BACK
 `didn't find section in config file`; `80-backup.sh` now refuses to import a config without it.
 
 To change the rclone config after the import (it is no longer on disk), fetch it back into RAM
-with the backup job's token, edit it, and re-run `80-backup.sh`:
+with a short-lived token of the backup job, edit it, and re-run `80-backup.sh`:
 ```bash
 install -d -m 700 /run/vps-setup
-BAO_TOKEN="$(cat /etc/vps-setup/tokens/backup)" BAO_ADDR=http://127.0.0.1:8200 \
-  docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao kv get -mount=vps-setup-skill -field=rclone_conf config/backup \
+export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN="$(vps-job-token backup)"
+docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao kv get -mount=vps-setup-skill -field=rclone_conf config/backup \
   | (umask 077; cat > /run/vps-setup/rclone.conf)
+docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao token revoke -self; unset BAO_TOKEN
 rclone config --config /run/vps-setup/rclone.conf
 ```
 
@@ -434,7 +435,7 @@ name, not a way in. Pick a name that says nothing you mind.
 then on every script and timer job reads what it needs from OpenBao at run time. After the install,
 `99-finish.sh` deletes `config.env` (`vps-config forget-file` verifies the import first; it can also be run by hand).
 
-| OpenBao path (KV v2 mount `vps-setup-skill`) | Holds | Read by (job token in `/etc/vps-setup/tokens/`) |
+| OpenBao path (KV v2 mount `vps-setup-skill`) | Holds | Read by (job login in `/etc/vps-setup/approle/`) |
 |---|---|---|
 | `config/init` | settings from `config.env` (no secrets) | every script re-run (`init`) |
 | `config/backup` | rclone.conf: Drive token + crypt passwords | `openbao-backup` (`backup`, also writes back the refreshed Drive token) |
@@ -443,15 +444,29 @@ then on every script and timer job reads what it needs from OpenBao at run time.
 | `config/certbot` | OVH API keys | certbot pre-hook (`certbot`) |
 | `config/bitwarden` | Bitwarden SM token (only with `BWS_KEEP_TOKEN=yes`) | jobs that save renewals (`bitwarden`) |
 
-Each job token reads only its own path, works only from this server (bound to 127.0.0.1, where the
-OpenBao container runs every `bao` call), and expires after 32 days without use (each run renews it).
+Each job has its own OpenBao login (AppRole `job-<name>`, managed by `vps-job-token`). On disk,
+root-only, there is only a role_id and a **single-use** secret_id. Each run of the job trades them
+for a token that reads only its own path, works only from this server (bound to 127.0.0.1, where
+the OpenBao container runs every `bao` call), lives 1 hour at most and is revoked as soon as the run
+ends; the same run saves the next secret_id and destroys any other one of that job.
 Fetched secrets stay in memory, or in RAM under `/run/vps-setup` when a tool needs a file, and are
 removed when the job ends. `vps-config show | export | import <file>` manages the settings.
+
+What this buys, plainly: a copy of a job's file (an old backup of `/etc`, a leaked file, a short
+intrusion) works **once** at most. If someone uses it before the job, the job's next login is
+refused, the job fails and Discord says so (and `vps-audit-watch` reports the refused login); if
+the job runs first, the copy is dead. What it cannot do: stop someone who **keeps** root on the
+server, who can read the next secret_id or wait for the job (see "Honest limit" below).
+- `sudo vps-job-token status`: which jobs have a login. `sudo vps-job-token reset <job>` (asks your
+  OpenBao admin login): a fresh login for a job whose login was refused; all older ones stop working.
+- Upgrading from 32-day tokens (`/etc/vps-setup/tokens/`): re-run `71-openbao-init` (it moves every
+  job and revokes the old tokens), then `80-backup` and `85-notify` to update the installed jobs.
 
 What still lives on disk, by necessity, all root-only:
 - the OpenBao auto-unseal key (OpenBao cannot unseal itself from its own contents; manual unseal
   is the alternative, at the cost of nothing working after a reboot until someone unseals);
-- the job tokens above (the "secret zero" every vault needs, kept as narrow as possible);
+- the job logins above (the "secret zero" every vault needs, kept as narrow as possible: single-use,
+  bound to 127.0.0.1, one path each);
 - private keys of running services: OpenVPN server and tls-crypt keys, OpenBao TLS key, SSH host
   keys, `claude`'s GitHub key (the programs read them from disk at start);
 - with `NOTIFY_FALLBACK=yes` (default), copies of both Discord webhooks (`/etc/vps-notify/webhook`
@@ -467,9 +482,18 @@ New Webhook > Copy URL. Put the alerts one in `DISCORD_WEBHOOK_URL` and the succ
 `DISCORD_INFO_WEBHOOK_URL` for the first run (or type the alerts one at the hidden prompt of
 `85-notify.sh`); they go to OpenBao (`config/alerts`) and Bitwarden SM, and `config.env` no longer
 needs them. Without `DISCORD_INFO_WEBHOOK_URL`, successes are not sent.
-- **Errors** (red), sent at once: a failed backup, VPN maintenance or certificate renewal job (with
-  its last log lines); in the daily check, OpenBao sealed or down, no backup for 2 days, disk 90%
-  full, failed services.
+- **Errors** (red), sent at once: a failed backup, VPN maintenance, certificate renewal or log
+  rotation job; in the daily check, OpenBao sealed or down, no backup for 2 days, disk 90% full,
+  failed services. A failed job or service comes with **why**: how it ended (exit status, time) and
+  the last log lines of that run (`vps-unit-log <unit>` prints the same). Anything that looks like a
+  secret (webhook URLs, tokens, passwords, long keys) is replaced by `[hidden]`, and the text is cut
+  to fit Discord. Once fixed, `systemctl reset-failed` clears the list.
+- **Unusual OpenBao access** (`vps-audit-watch`, every 5 minutes, reads the audit log): a refused
+  login (red); a denied request, any use of a root token, a change to audit, login methods, policies
+  or admin passwords, a login by a person during `AUDIT_QUIET_HOURS` (default `00-07`, local time)
+  (orange). The jobs' own logins and your daytime logins are not reported. Each kind is sent at most
+  once an hour; what happens in between is counted into the next message. To look yourself:
+  `sudo vps-audit-watch show` (last 24 h) or `sudo vps-audit-watch show 72`.
 - **Warnings** (orange), daily check: every failing line of `90-audit.sh` (certificates expiring,
   config drift...), disk 80% full.
 - **Successes** (green), to the second webhook: backup uploaded, VPN/OpenBao certificates renewed,
@@ -525,5 +549,7 @@ needs them. Without `DISCORD_INFO_WEBHOOK_URL`, successes are not sent.
   - Linux (GNOME Terminal): Preferences > your profile > Custom font.
   - VS Code terminal: setting `terminal.integrated.fontFamily` = `MesloLGS NF`.
   Reopen the terminal and reconnect.
-- An alert job cannot read OpenBao: `vps-health` / `90-audit.sh` "Job tokens valid". A token that
-  expired (32 days without a run) is re-created by re-running the step that made it.
+- A job says "OpenBao refused the login of job ...": its single-use secret_id was already used. If
+  no run of that job was cut short (reboot, kill), check `sudo vps-audit-watch show 72` for who
+  logged in, then `sudo vps-job-token reset <job>`. `90-audit.sh` "Job logins present" lists jobs
+  with no login (`sudo vps-job-token status`).

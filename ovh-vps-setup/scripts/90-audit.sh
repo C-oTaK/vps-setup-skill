@@ -55,8 +55,9 @@ fi
 chk "No secret files left (tokens, rclone, OVH, Bitwarden)" \
     "! ls /etc/openbao-backup/token /etc/openbao-backup/rclone.conf /etc/letsencrypt/ovh.ini /etc/bws/token 2>/dev/null | grep -q ."
 chk "VPN CA key not on disk"         "[ ! -d /etc/openvpn/pki ] || [ -L /etc/openvpn/pki/private/ca.key ]"
-chk "Job tokens valid"               "for t in /etc/vps-setup/tokens/*; do [ -e \$t ] || continue; BAO_TOKEN=\$(cat \$t) BAO_ADDR=http://127.0.0.1:8200 docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao token lookup >/dev/null || { echo \$t; exit 1; }; done"
-[[ ! -s /etc/vps-setup/tokens/init ]] || \
+chk "Job logins present (vps-job-token status)" \
+    "[ -z \"\$(ls -A /etc/vps-setup/tokens 2>/dev/null)\" ] && ! /usr/local/sbin/vps-job-token status | grep -qv '^ok '"
+[[ ! -s /etc/vps-setup/approle/init/secret_id ]] || \
 chk "config.env deleted (settings in OpenBao; vps-config forget-file)" "[ ! -f $SKILL_DIR/config.env ]"
 chk "Backup timer active"            "systemctl is-active openbao-backup.timer"
 chk "Backup less than 2 days old"    "find $BACKUP_DIR -name '*.snap' -mtime -2 | grep -q ."

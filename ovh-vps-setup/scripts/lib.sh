@@ -21,8 +21,11 @@ require_root() { [[ $EUID -eq 0 ]] || die "Run as root (sudo -i)."; }
 # config.env is only the first-run bootstrap and can be deleted after that (vps-config).
 load_config() {
   local cfg="$SKILL_DIR/config.env" from_ob=""
-  if [[ -s "$OB_TOKENS/init" ]] && command -v docker >/dev/null; then
+  if ob_has init && command -v docker >/dev/null; then
     from_ob="$(ob_get init config_env 2>/dev/null || true)"
+  elif [[ -s /etc/vps-setup/tokens/init ]] && command -v docker >/dev/null; then
+    # Earlier versions: a 32-day token, until 71-openbao-init.sh moves it to a job login.
+    from_ob="$(ob /etc/vps-setup/tokens/init kv get -mount="$OB_MOUNT" -field=config_env config/init 2>/dev/null || true)"
   fi
   if [[ -n "$from_ob" ]]; then
     # shellcheck disable=SC1090
@@ -115,17 +118,19 @@ bao_sealed() {
 
 # --- Secrets at run time from OpenBao --------------------------------------------------------------
 # Layout: KV v2 mount "vps-setup-skill", one path per consumer, each read by its own job token:
-#   config/init       copy of config.env (settings, no secrets)    admin only
-#   config/backup     rclone.conf (Drive token + crypt passwords)  token "backup"
-#   config/alerts     Discord webhook                              token "alerts"
-#   config/vpn        VPN CA private key                           token "vpn"
-#   config/certbot    OVH API keys for DNS-01                      token "certbot"
-#   config/bitwarden  Bitwarden SM access token (BWS_KEEP_TOKEN)   token "bitwarden"
-# Job tokens: root-only files in /etc/vps-setup/tokens, policy limited to their path, usable only
-# from this server (bound to 127.0.0.1), periodic (expire after 32 days without renewal).
+#   config/init       copy of config.env (settings, no secrets)    job "init" (read), admin (write)
+#   config/backup     rclone.conf (Drive token + crypt passwords)  job "backup"
+#   config/alerts     Discord webhook                              job "alerts"
+#   config/vpn        VPN CA private key                           job "vpn"
+#   config/certbot    OVH API keys for DNS-01                      job "certbot"
+#   config/bitwarden  Bitwarden SM access token (BWS_KEEP_TOKEN)   job "bitwarden"
+# Job logins: one AppRole per job ("job-<consumer>"), policy limited to its path, made by
+# vps-job-token.sh. On disk, root-only, only a role_id and a single-use secret_id
+# (/etc/vps-setup/approle/<consumer>/); each run trades them for a token that lives 1 h at most,
+# usable only from this server (127.0.0.1), revoked when the run ends (ob_cleanup).
 # Fetched secrets live in memory, or in RAM under /run/vps-setup when a tool needs a file.
 OB_MOUNT=vps-setup-skill
-OB_TOKENS=/etc/vps-setup/tokens
+OB_CREDS=/etc/vps-setup/approle
 OB_RUN=/run/vps-setup
 OB_SETUP_TOKEN="$OB_RUN/setup-token"   # short-lived admin token made by 71-openbao-init.sh (2 h)
 
@@ -138,17 +143,54 @@ ob() {
     exec docker exec -i -e BAO_TOKEN -e BAO_ADDR openbao bao "$@"
   )
 }
-# ob_get <consumer> <field>: print a field of config/<consumer> using that consumer's job token.
-ob_get() { ob "$OB_TOKENS/$1" kv get -mount="$OB_MOUNT" -field="$2" "config/$1"; }
+# ob_has <consumer>: this server has a login for that job.
+ob_has() { [[ -s "$OB_CREDS/$1/secret_id" ]]; }
+# ob_job <consumer>: path of a RAM file holding a token of that job for this run (logs in once
+# per run; command substitutions share it, since $$ is the main script's PID there too).
+ob_job() {
+  local f="$OB_RUN/job-$1.$$"
+  [[ -s "$f" ]] && { echo "$f"; return 0; }
+  install -d -m 700 "$OB_RUN"
+  ( umask 077; bash "$SKILL_DIR/scripts/vps-job-token.sh" "$1" > "$f" ) || { rm -f "$f"; return 1; }
+  echo "$f"
+}
+# ob_get <consumer> <field>: print a field of config/<consumer> using that job's token.
+ob_get() { local f; f="$(ob_job "$1")" || return 1; ob "$f" kv get -mount="$OB_MOUNT" -field="$2" "config/$1"; }
+
+# setup_token_fresh: the 2-hour setup token exists and is under 115 minutes old. An expired one is
+# deleted unused: trying it would show up as a denied request in the audit log (vps-audit-watch).
+setup_token_fresh() {
+  [[ -s "$OB_SETUP_TOKEN" ]] || return 1
+  [[ -n "$(find "$OB_SETUP_TOKEN" -mmin -115 2>/dev/null)" ]] && return 0
+  rm -f "$OB_SETUP_TOKEN"; return 1
+}
+
+# ob_admin_login: prints an admin token. Asks your OpenBao login name and password (userpass, made
+# by 95-openbao-admin.sh), or a token pasted at a hidden prompt. Prompts go to the terminal.
+ob_admin_login() {
+  local name pw t
+  read -rp "OpenBao admin login name (or just Enter to paste a token): " name </dev/tty >/dev/tty 2>&1
+  if [[ -z "$name" ]]; then
+    read -rsp "OpenBao admin token (hidden): " t </dev/tty; echo >/dev/tty
+  else
+    [[ "$name" =~ ^[a-z][a-z0-9._-]{0,63}$ ]] || { echo "Not a login name." >&2; return 1; }
+    read -rsp "Password for $name (hidden): " pw </dev/tty; echo >/dev/tty
+    # The password goes to OpenBao on stdin ("password=-"), never on a command line.
+    t="$(printf '%s' "$pw" | ob - write -field=token "auth/userpass/login/$name" password=-)" \
+      || { unset pw; echo "Login refused." >&2; return 1; }
+    unset pw
+  fi
+  [[ -n "$t" ]] && printf '%s\n' "$t"
+}
 
 # ob_admin: make sure BAO_TOKEN holds an admin token for setup writes (setup token or prompt).
 ob_admin() {
   [[ -n "${BAO_TOKEN:-}" ]] && return 0
-  if [[ -s "$OB_SETUP_TOKEN" ]]; then BAO_TOKEN="$(<"$OB_SETUP_TOKEN")"
+  if setup_token_fresh; then BAO_TOKEN="$(<"$OB_SETUP_TOKEN")"
     ob - token lookup >/dev/null 2>&1 || BAO_TOKEN=""
   fi
   # From the terminal: stdin may be a pipe already read (ob_put).
-  [[ -n "$BAO_TOKEN" ]] || { read -rsp "OpenBao admin token (hidden): " BAO_TOKEN </dev/tty; echo; }
+  [[ -n "$BAO_TOKEN" ]] || BAO_TOKEN="$(ob_admin_login)" || die "No OpenBao admin token."
   export BAO_TOKEN
   ob - token lookup >/dev/null 2>&1 || die "That OpenBao token does not work."
 }
@@ -166,34 +208,51 @@ ob_put() {
     || die "Could not write $OB_MOUNT/config/$1"
 }
 
-# ob_job_token <consumer> [extra policy HCL]: policy + periodic token for one job (created once).
+# ob_job_token <consumer>: policy, AppRole and a fresh single-use login for one job (admin), via
+# vps-job-token.sh, which also revokes that job's 32-day token from earlier versions. Each call
+# gives the job a new login and kills the previous one. Installs the helper for the timer jobs.
 ob_job_token() {
-  local c="$1" extra="${2:-}"
   ob_admin
-  ob - policy write "job-$c" - >/dev/null <<HCL
-path "$OB_MOUNT/data/config/$c" { capabilities = ["read"] }
-path "auth/token/renew-self"      { capabilities = ["update"] }
-$extra
-HCL
-  # Token role: orphan, periodic (dies after 32 days without renewal), usable only from 127.0.0.1,
-  # i.e. from inside the OpenBao container on this server, where every job runs its bao calls.
-  ob - write auth/token/roles/vps-jobs allowed_policies_glob="job-*" orphan=true renewable=true \
-    token_period=768h token_bound_cidrs=127.0.0.1/32 >/dev/null
-  install -d -m 700 "$OB_TOKENS"
-  if [[ ! -s "$OB_TOKENS/$c" ]] || ! ob "$OB_TOKENS/$c" token lookup >/dev/null 2>&1; then
-    local t
-    t="$(ob - token create -role=vps-jobs -policy="job-$c" -display-name="job-$c" -field=token)" \
-      || die "Could not create the OpenBao token for job $c."
-    ( umask 077; printf '%s\n' "$t" > "$OB_TOKENS/$c" ); unset t
-    ok "OpenBao token for job '$c' in $OB_TOKENS/$c (reads only $OB_MOUNT/config/$c)"
-  fi
+  install -m 0750 "$SKILL_DIR/scripts/vps-job-token.sh" /usr/local/sbin/vps-job-token
+  BAO_TOKEN="$BAO_TOKEN" bash "$SKILL_DIR/scripts/vps-job-token.sh" setup "$1" >/dev/null \
+    || die "Could not set up the OpenBao login for job $1."
+  ok "OpenBao login for job '$1' in $OB_CREDS/$1 (1-hour tokens; reads only $OB_MOUNT/config/$1)"
 }
 
-# Keep a job token alive; called by every job run.
-ob_renew() { ob "$OB_TOKENS/$1" token renew >/dev/null 2>&1 || true; }
+# certbot hooks for DNS-01 with OVH (73-openbao-domain.sh): the pre hook fetches the OVH API keys
+# from OpenBao into RAM with a 1-hour token of the "certbot" job, the post hook shreds them.
+certbot_ovh_hooks() {
+  write_file /etc/letsencrypt/renewal-hooks/pre/10-ovh-ini 0750 <<'CONF' || (( $? == 1 ))
+#!/bin/sh
+# Fetch the OVH API keys from OpenBao into RAM for this renewal (vps-setup-skill/config/certbot),
+# with a 1-hour token of the certbot job (vps-job-token), revoked right after.
+set -eu
+install -d -m 700 /run/vps-setup
+umask 077
+BAO_TOKEN="$(/usr/local/sbin/vps-job-token certbot)" BAO_ADDR=http://127.0.0.1:8200
+export BAO_TOKEN BAO_ADDR
+rc=0
+docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao kv get -mount=vps-setup-skill -field=ovh_ini config/certbot \
+  > /run/vps-setup/ovh.ini || rc=$?
+docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao token revoke -self >/dev/null 2>&1 || true
+exit $rc
+CONF
+  write_file /etc/letsencrypt/renewal-hooks/post/10-ovh-ini 0750 <<'CONF' || (( $? == 1 ))
+#!/bin/sh
+# Remove the OVH API keys from RAM after the renewal.
+[ ! -e /run/vps-setup/ovh.ini ] || shred -u /run/vps-setup/ovh.ini
+CONF
+}
 
 # Files named <something>.<pid> in $OB_RUN (RAM) hold secrets fetched for one run.
-ob_cleanup() { rm -f "$OB_RUN"/*."$$" 2>/dev/null || true; }
+# Job tokens of this run (job-<consumer>.<pid>) are revoked first.
+ob_cleanup() {
+  local f
+  for f in "$OB_RUN"/job-*."$$"; do
+    [[ -s "$f" ]] && ob "$f" token revoke -self </dev/null >/dev/null 2>&1 || true
+  done
+  rm -f "$OB_RUN"/*."$$" 2>/dev/null || true
+}
 trap ob_cleanup EXIT   # scripts with their own EXIT trap call ob_cleanup themselves
 
 # --- Bitwarden Secrets Manager (optional) ------------------------------------------------------
@@ -212,12 +271,11 @@ bws_token_file() {
   [[ -s "$BWS_RUN_TOKEN" ]] && { echo "$BWS_RUN_TOKEN"; return 0; }
   local f="$OB_RUN/bws-token.$$"   # fetched for this run only; removed by ob_cleanup on exit
   [[ -s "$f" ]] && { echo "$f"; return 0; }
-  if [[ -s "$OB_TOKENS/bitwarden" ]]; then
+  if ob_has bitwarden; then
     local t; t="$(ob_get bitwarden access_token 2>/dev/null)" || return 1
     [[ -n "$t" ]] || return 1
     install -d -m 700 "$OB_RUN"
     ( umask 077; printf '%s' "$t" > "$f" ); unset t
-    ob_renew bitwarden
     echo "$f"; return 0
   fi
   return 1

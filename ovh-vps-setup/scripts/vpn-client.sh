@@ -27,7 +27,6 @@ ca_load() {
   [[ -s "$CA_RAM" ]] && return 0
   install -d -m 700 "$OB_RUN"
   ( umask 077; ob_get vpn ca_key > "$CA_RAM" ) || die "Cannot read the VPN CA key from OpenBao (is it unsealed?)."
-  ob_renew vpn
 }
 cleanup() { rm -rf -- "$TMPD"; [[ ! -e "$CA_RAM" ]] || shred -u "$CA_RAM"; ob_cleanup; }
 trap cleanup EXIT

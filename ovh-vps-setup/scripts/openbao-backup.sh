@@ -2,14 +2,13 @@
 # Daily OpenBao raft snapshot -> local dir (+ optional rclone crypt remote). Installed by 80-backup.sh.
 set -Eeuo pipefail
 source /etc/openbao-backup/backup.env
-# Job token: reads/writes only vps-setup-skill/config/backup and takes raft snapshots.
-export BAO_TOKEN BAO_ADDR=http://127.0.0.1:8200
-BAO_TOKEN="$(cat /etc/vps-setup/tokens/backup)"   # passed to docker by name, never on a command line
+export BAO_TOKEN="" BAO_ADDR=http://127.0.0.1:8200
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 NAME="openbao-$STAMP.snap"
 bx() { docker exec -i -e BAO_TOKEN -e BAO_ADDR openbao bao "$@"; }
 RCONF=""
-trap '[[ -z "$RCONF" ]] || shred -u "$RCONF" 2>/dev/null || true' EXIT
+# On exit: shred the RAM copy of rclone.conf, revoke this run's token.
+trap '[[ -z "$RCONF" ]] || shred -u "$RCONF" 2>/dev/null || true; [[ -z "$BAO_TOKEN" ]] || bx token revoke -self </dev/null >/dev/null 2>&1 || true' EXIT
 
 # Prints "true" or "false". `bao status` exits 2 when sealed but still prints JSON, so its exit
 # code is ignored and the JSON is checked instead; anything else (container down) is an error.
@@ -25,7 +24,9 @@ SEALED="$(bao_sealed)"   # exits here (set -e) if the status cannot be read
 if [[ "$SEALED" == true ]]; then
   echo "OpenBao is sealed, skipping backup" >&2; exit 1
 fi
-bx token renew >/dev/null
+# A 1-hour token of the backup job (vps-job-token): reads/writes only vps-setup-skill/config/backup
+# and takes raft snapshots. Passed to docker by name, never on a command line.
+BAO_TOKEN="$(vps-job-token backup)"
 bx operator raft snapshot save "/openbao/backup/$NAME"
 [[ -s "$BACKUP_DIR/$NAME" ]] || { echo "snapshot empty" >&2; exit 1; }
 ( cd "$BACKUP_DIR" && sha256sum "$NAME" > "$NAME.sha256" )

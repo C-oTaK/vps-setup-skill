@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One-time init. Manual seal: 5 unseal keys (3 needed). Auto-unseal: 5 RECOVERY keys (3 needed,
 # for sensitive operations like generating a new root token). Shown ONCE, never written to disk.
-# Then enable KV v2, an audit log, and a minimal snapshot-only token for backups.
+# Then enable KV v2, an audit log, and the job logins (vps-job-token.sh). Re-running it on a set-up
+# server asks for your admin login and moves old 32-day job tokens to job logins.
 source "$(dirname "$0")/lib.sh"; require_root; load_config
 
 AUTO=no; grep -q 'seal "static"' /opt/openbao/config/openbao.hcl && AUTO=yes
@@ -55,7 +56,8 @@ done
 [[ "$(bao_sealed)" == false ]] || die "OpenBao is not unsealed."
 ok "Unsealed"
 
-[[ -n "$BAO_TOKEN" ]] || { read -rsp "Root token (input hidden): " BAO_TOKEN; echo; }
+# Re-run on a set-up server: your admin login (or the 2-hour setup token), not the root token.
+[[ -n "$BAO_TOKEN" ]] || ob_admin
 export BAO_TOKEN
 bao secrets list -format=json | jq -e '."secret/"' >/dev/null || bao secrets enable -path=secret kv-v2
 # The audit device is declared in openbao.hcl (OpenBao >= 2.4 refuses to create one through the API).
@@ -84,11 +86,17 @@ write_file /etc/vps-setup/skill.env 0600 <<CONF || (( $? == 1 ))
 SKILL_DIR="$SKILL_DIR"
 CONF
 install -m 0750 "$SKILL_DIR/scripts/vps-config.sh" /usr/local/sbin/vps-config
+# Job logins (AppRole, 1-hour tokens, single-use secret_id; see vps-job-token.sh).
 # Backup job: raft snapshots + its own config/backup (write too, to keep rclone's refreshed Drive token).
-ob_job_token backup '
-path "sys/storage/raft/snapshot"              { capabilities = ["read"] }
-path "vps-setup-skill/data/config/backup"     { capabilities = ["read", "create", "update"] }'
+ob_job_token backup
 rm -f /etc/openbao-backup/token   # from earlier versions of this skill
+# Earlier versions gave each job a 32-day token in /etc/vps-setup/tokens: move every job to a login
+# (the old token is revoked), and point the certbot hook at the new login.
+for t in /etc/vps-setup/tokens/*; do
+  [[ -e "$t" ]] && ob_job_token "$(basename "$t")"
+done
+rmdir /etc/vps-setup/tokens 2>/dev/null || true
+[[ ! -e /etc/letsencrypt/renewal-hooks/pre/10-ovh-ini ]] || certbot_ovh_hooks
 [[ ! -f "$SKILL_DIR/config.env" ]] || config_import "$SKILL_DIR/config.env"
 
 # Bitwarden token for unattended jobs (BWS_KEEP_TOKEN=yes): kept in OpenBao, not in a file.

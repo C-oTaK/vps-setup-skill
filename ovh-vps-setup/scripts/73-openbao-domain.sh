@@ -93,24 +93,7 @@ else
 fi
 unset OVH_AK OVH_AS OVH_CK
 
-# certbot hooks: the key file exists in RAM only while certbot renews.
-write_file /etc/letsencrypt/renewal-hooks/pre/10-ovh-ini 0750 <<'CONF' || (( $? == 1 ))
-#!/bin/sh
-# Fetch the OVH API keys from OpenBao into RAM for this renewal (vps-setup-skill/config/certbot).
-set -eu
-install -d -m 700 /run/vps-setup
-umask 077
-BAO_TOKEN="$(cat /etc/vps-setup/tokens/certbot)" BAO_ADDR=http://127.0.0.1:8200
-export BAO_TOKEN BAO_ADDR
-docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao kv get -mount=vps-setup-skill -field=ovh_ini config/certbot \
-  > /run/vps-setup/ovh.ini
-docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao token renew >/dev/null 2>&1 || true
-CONF
-write_file /etc/letsencrypt/renewal-hooks/post/10-ovh-ini 0750 <<'CONF' || (( $? == 1 ))
-#!/bin/sh
-# Remove the OVH API keys from RAM after the renewal.
-[ ! -e /run/vps-setup/ovh.ini ] || shred -u /run/vps-setup/ovh.ini
-CONF
+certbot_ovh_hooks   # pre/post hooks: the OVH keys exist in RAM only while certbot renews (lib.sh)
 
 # --- Deploy hook: hand the certificate to stunnel -------------------------------------------------
 write_file /usr/local/sbin/openbao-tls-deploy 0750 <<CONF || (( $? == 1 ))
