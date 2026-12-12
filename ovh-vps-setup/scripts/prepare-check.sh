@@ -416,16 +416,29 @@ if [[ -n "$HOST" ]]; then
   section "VPS $HOST_USER@$HOST"
   # The host key must already be known: a first, interactive ssh by the person accepts it, so a
   # spoofed address is not trusted silently.
-  if out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+  # The private key that matches ADMIN_SSH_PUBKEY, used explicitly (-i + IdentitiesOnly): a key
+  # with a custom name is not tried by ssh on its own, and WSL often has no ssh-agent.
+  KEY=""; IDOPT=()
+  for pub in ~/.ssh/*.pub; do
+    [[ -f "$pub" ]] || continue
+    if [[ "$(awk '{print $2}' "$pub")" == "$(awk '{print $2}' <<<"${ADMIN_SSH_PUBKEY:-}")" && -f "${pub%.pub}" ]]; then
+      KEY="${pub%.pub}"; break
+    fi
+  done
+  if [[ -n "$KEY" ]]; then IDOPT=(-o IdentitiesOnly=yes -i "$KEY"); info "SSH key: $KEY (matches ADMIN_SSH_PUBKEY)"
+  else warn "No private key in ~/.ssh matches ADMIN_SSH_PUBKEY: ssh tries its default keys and agent. bootstrap.sh needs the matching key in ~/.ssh."; fi
+  if out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes "${IDOPT[@]}" \
         "$HOST_USER@$HOST" '. /etc/os-release; echo "$PRETTY_NAME"; uname -m; sudo -n true 2>/dev/null && echo SUDO_OK' 2>&1)"; then
     pass "SSH with your key works: $(sed -n 1p <<<"$out") ($(sed -n 2p <<<"$out"))"
     grep -q SUDO_OK <<<"$out" && pass "$HOST_USER has sudo without a password (OVH default)" \
       || fail "$HOST_USER has no password-less sudo: the install runs as root, log in as a sudoer."
     grep -qE 'Ubuntu (24|26)\.04' <<<"$out" || warn "Not Ubuntu 24.04 or 26.04: untested."
   else
-    fail "Cannot SSH to $HOST_USER@$HOST with your key: $(tail -1 <<<"$out")"
+    fail "Cannot SSH to $HOST_USER@$HOST with ${KEY:-your key}: $(tail -1 <<<"$out")"
+    grep -qi 'permission denied' <<<"$out" \
+      && info "Permission denied: the VPS does not have this key. In OVH's reinstall, paste the .pub line that matches ADMIN_SSH_PUBKEY (cat ${KEY:-~/.ssh/<key>}.pub)."
     grep -qiE 'host key verification failed|no .* host key is known' <<<"$out" \
-      && info "New server: run  ssh $HOST_USER@$HOST  once in your terminal, accept its key (compare the fingerprint with the one in OVH's KVM console if you can), then run this again."
+      && info "New server: run  ssh ${KEY:+-i $KEY }$HOST_USER@$HOST  once in your terminal, accept its key (compare the fingerprint with the one in OVH's KVM console if you can), then run this again."
   fi
 fi
 
