@@ -190,7 +190,7 @@ ob_admin() {
     ob - token lookup >/dev/null 2>&1 || BAO_TOKEN=""
   fi
   # From the terminal: stdin may be a pipe already read (ob_put).
-  [[ -n "$BAO_TOKEN" ]] || BAO_TOKEN="$(ob_admin_login)" || die "No OpenBao admin token."
+  [[ -n "${BAO_TOKEN:-}" ]] || BAO_TOKEN="$(ob_admin_login)" || die "No OpenBao admin token."
   export BAO_TOKEN
   ob - token lookup >/dev/null 2>&1 || die "That OpenBao token does not work."
 }
