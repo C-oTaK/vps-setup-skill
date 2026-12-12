@@ -24,8 +24,10 @@ unset BAO_TOKEN
 R=(rclone --config "$RCONF")
 echo "== Files on $BACKUP_RCLONE_REMOTE (newest last) =="
 "${R[@]}" lsl "$BACKUP_RCLONE_REMOTE" | sort -k2,3 | tail -6
-SNAP="$("${R[@]}" lsf "$BACKUP_RCLONE_REMOTE" --include '*.snap' | sort | tail -1)"
-[[ -n "$SNAP" ]] || { echo "No .snap file on the remote." >&2; exit 1; }
+SNAPS="$("${R[@]}" lsf "$BACKUP_RCLONE_REMOTE" --include '*.snap' | sort)"
+[[ -n "$SNAPS" ]] || { echo "No .snap file on the remote." >&2; exit 1; }
+SNAP="$(tail -1 <<<"$SNAPS")"
+echo "== $(wc -l <<<"$SNAPS") snapshots on the remote, from ${SNAPS%%$'\n'*} (kept ${BACKUP_REMOTE_DAYS:-?} days) =="
 echo "== Newest snapshot: $SNAP =="
 "${R[@]}" copy "$BACKUP_RCLONE_REMOTE" "$TMP" --include "$SNAP" --include "$SNAP.sha256"
 ( cd "$TMP" && sha256sum -c "$SNAP.sha256" )

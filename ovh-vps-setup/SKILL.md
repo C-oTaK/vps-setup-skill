@@ -22,7 +22,7 @@ in its own Docker Compose stack and gets its secrets from OpenBao.
 | Docker | official repo, Compose plugin, `daemon.json` with default bind `127.0.0.1`, log rotation, `no-new-privileges`, live-restore |
 | Python | Miniforge (conda-forge only) for `claude`, `dev` env with latest Python |
 | Secrets | OpenBao in Docker, raft storage, auto-unseal (static key) or manual, `127.0.0.1:8200` + internal `secrets` network, KV v2, file audit log |
-| Backup | daily raft snapshot (systemd timer), 14 days local, encrypted copy on Google Drive via rclone crypt |
+| Backup | daily raft snapshot (systemd timer), 14 days local, encrypted copy on Google Drive via rclone crypt (7 days) |
 | Private access (optional) | self-hosted OpenVPN with its own CA, one profile per device, revocation, auto-renewed server certificates; OpenBao over the tunnel only, with TLS, optionally on your own domain with Let's Encrypt |
 | Secret escrow (optional) | secrets generated on the server go straight to a Bitwarden Secrets Manager project via `bws`, never printed |
 
@@ -285,6 +285,19 @@ BAO_TOKEN="$(cat /etc/vps-setup/tokens/backup)" BAO_ADDR=http://127.0.0.1:8200 \
   | (umask 077; cat > /run/vps-setup/rclone.conf)
 rclone config --config /run/vps-setup/rclone.conf
 ```
+
+**Layout and retention.** Every run copies its three files (snapshot, `.sha256`, config `.tgz`)
+into the same Drive folder (`gdrive:vps-backups/<scrambled>`): names carry the date and time, so
+one folder per day would add nothing, and crypt would scramble its name anyway. Files older than
+`BACKUP_REMOTE_DAYS` (7 by default) are deleted at the end of each run; they go to Drive's trash,
+emptied by Google after 30 days. To change the number of days on a running server, as root (`sudo -i`):
+```bash
+vps-config export > /root/config.env
+sed -i 's/^BACKUP_REMOTE_DAYS=.*/BACKUP_REMOTE_DAYS="7"/' /root/config.env   # the new number of days
+vps-config import /root/config.env && shred -u /root/config.env              # asks for an admin token
+vps-setup rerun 80-backup                                                    # rewrites /etc/openbao-backup/backup.env
+```
+The next nightly run (or `systemctl start openbao-backup`) applies it.
 
 Restoring is documented step by step, in plain words, in [RESTORE.md](RESTORE.md): same server,
 disaster recovery on a fresh VPS, from the crypt remote with only the two crypt passwords, and a safe
