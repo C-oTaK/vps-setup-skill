@@ -60,10 +60,21 @@ install_omz() { # user home
   if [[ ! -d "$h/.oh-my-zsh" ]]; then
     as_user "$u" 'tmp=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh -o "$tmp" && RUNZSH=no CHSH=no sh "$tmp" --unattended && rm -f "$tmp"'
   fi
+  # zsh-autosuggestions: shows the last matching command in grey as you type (right arrow takes
+  # it). Not bundled with oh-my-zsh, so cloned once into its custom plugins folder.
+  local as="$h/.oh-my-zsh/custom/plugins/zsh-autosuggestions"
+  if [[ ! -d "$as" ]]; then
+    as_user "$u" "git clone -q --depth 1 https://github.com/zsh-users/zsh-autosuggestions '$as'" \
+      || die "Could not download zsh-autosuggestions for $u."
+  fi
   local rc="$h/.zshrc"
   sed -i 's/^ZSH_THEME=.*/ZSH_THEME="agnoster"/' "$rc"
-  sed -i 's/^plugins=(.*)/plugins=(git docker docker-compose sudo history z)/' "$rc"
+  # history-substring-search (bundled): type part of a command, then up/down arrows go through
+  # the earlier commands that contain it.
+  sed -i 's/^plugins=(.*)/plugins=(git docker docker-compose sudo history z zsh-autosuggestions history-substring-search)/' "$rc"
   grep -q '^DEFAULT_USER=' "$rc" || echo "DEFAULT_USER=\"$u\"  # hides user@host in agnoster" >> "$rc"
+  # clear keeps the scrollback (only the screen is cleared).
+  grep -qxF "alias clear='clear -x'" "$rc" || echo "alias clear='clear -x'" >> "$rc"
   chown "$u:$u" "$rc"
 }
 install_omz root /root

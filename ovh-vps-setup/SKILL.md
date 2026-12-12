@@ -13,7 +13,7 @@ in its own Docker Compose stack and gets its secrets from OpenBao.
 | Layer | Choice |
 |---|---|
 | Users | your login `ADMIN_USER` (key-only SSH, sudo with a password), `root` (no SSH login by default) and `claude` (no sudo, docker group). OVH's `ubuntu` user is locked, then deleted by `99-finish.sh`. |
-| Shell | zsh + oh-my-zsh, agnoster theme, plugins git/docker/z |
+| Shell | zsh + oh-my-zsh, agnoster theme, plugins git/docker/z, autosuggestions (earlier commands in grey) and history-substring-search (up/down arrows), `clear` keeps the scrollback |
 | SSH | custom port (two-phase switch), key-only, root refused (`ROOT_SSH_LOGIN=no`), `AllowUsers <you> claude`, MaxAuthTries 3, modern KEX/ciphers, local port-forward only |
 | Firewall | UFW deny-in, SSH rate limited, 80/443 only when `OPEN_WEB_PORTS=yes` |
 | Intrusion | fail2ban on the systemd journal: `sshd` (aggressive) + `recidive` (1 week), ban via UFW |
