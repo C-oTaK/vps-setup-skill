@@ -150,6 +150,10 @@ keys read their own rights), so the check can confirm every right. Keys made wit
 work: the check then tests the read rights only and says so.
 
 - OVH cannot add rights to existing keys. If rights are missing, make new keys.
+- If you limit the keys to an IP address (OVH's optional "allowed IPs", e.g. only the VPS's IP),
+  OVH answers **403** to every call made from anywhere else. The check runs on your computer, not
+  on the VPS, so it then shows a `[WARN]` instead of testing the keys. That is expected: the
+  install's secrets session tests them again from the VPS.
 - Validity: unlimited, or a date you will remember.
 - Save the application key, application secret and consumer key in your password manager. Never
   in a chat.

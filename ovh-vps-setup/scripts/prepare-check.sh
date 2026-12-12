@@ -305,7 +305,7 @@ if [[ $DO_OVH == yes ]]; then
         elif [[ "$c1" == 403 && "$c2" == 403 ]]; then
           # Every call refused, even ones inside the listed rights: the keys (or the OVH account) are
           # limited to other IP addresses, typically the VPS's. The install checks them from there.
-          warn "OVH refuses every call from this computer (HTTP 403 \"not been granted\"), even ones the keys have rights for: they are most likely limited to the VPS's IP. That is fine: the install's secrets session checks them again from the VPS. If they are not IP-limited, make new ones at the link above."
+          warn "OVH refuses every call from this computer (HTTP 403 \"not been granted\"), even ones the keys have rights for: they are most likely limited to the VPS's IP, and this check runs on your computer, not on the VPS. That is fine: the install's secrets session checks them again from the VPS. If they are not IP-limited, make new ones at the link above."
         else
           fail "Keys refused: GET /domain/zone/ answered HTTP $c1, GET /domain/zone/$ZONE answered HTTP $c2. They need: $(ovh_rights | tr '\n' ';' | sed 's/;$//'). Make new ones at the link above."
         fi
