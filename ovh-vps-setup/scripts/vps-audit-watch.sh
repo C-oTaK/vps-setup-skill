@@ -11,7 +11,9 @@
 #   - a change to audit devices, login methods, policies, admin passwords, or a new
 #     root token being generated                                                         -> warning
 #   - a successful login by a person (not a job) between AUDIT_QUIET_HOURS (local time) -> warning
-# Not alerted: the jobs' own logins and reads, your daytime logins, health checks.
+# Not alerted: the jobs' own logins and reads, your daytime logins, health checks, and root token
+# use or security changes made while a vps-setup step runs (/var/lib/vps-setup/runs; a run
+# that never logged its end counts as 4 hours).
 # Noise control: one message per run at most; each kind is sent at most once an hour, and what
 # happened in between is counted into the next message.
 # The log holds no secrets in clear (OpenBao HMACs them); messages show paths, names, addresses.
@@ -41,7 +43,7 @@ classify() {
     | ((.time // "") | sub("\\.[0-9]+"; "") | (try (fromdateiso8601 | localtime) catch null)) as $lt
     | ($lt | if . then strftime("%d/%m %H:%M") else "?" end) as $when
     | ($lt | if . then .[3] else -1 end) as $hour
-    | {time: $when, from: (.request.remote_address // "?"), who: $who,
+    | {epoch: ((.time // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch 0)), time: $when, from: (.request.remote_address // "?"), who: $who,
        what: ($op + " " + $p + (if $e != "" then " (" + ($e | gsub("[\\n\\t*]+"; " ") | gsub("1 error occurred: "; "") | gsub("^ +| +$"; "")) + ")" else "" end))}
     + (if ($p | test("^auth/.+/login")) and $e != "" then {kind: "login_failed", level: "error"}
        elif ($e | test("permission denied|invalid token|bad token"; "i")) then {kind: "denied", level: "warning"}
@@ -122,7 +124,14 @@ fi
 
 # Count this run's events per kind, add what earlier runs held back, send what is due.
 now="$(date +%s)"
-events="$(classify < "$TMP" | jq -sc '.')"
+# Root token use and security changes made while a vps-setup step ran are the install's own work
+# (e.g. 95-openbao-admin with the setup token): not reported. Refused logins and denied requests are.
+windows="$(awk 'NF >= 3 { e = ($2 == "-") ? $1 + 14400 : $2; printf "%s[%d,%d]", (n++ ? "," : ""), $1 - 60, e + 60 }' \
+  /var/lib/vps-setup/runs 2>/dev/null | sed 's/^/[/; s/$/]/')"
+[[ -n "$windows" ]] || windows='[]'
+events="$(classify < "$TMP" | jq -sc --argjson w "$windows" '
+  map(select(.kind as $k | .epoch as $t
+    | ($k != "root" and $k != "config") or ([$w[] | select($t >= .[0] and $t <= .[1])] | length == 0)))')"
 st="$(jq -c --argjson ev "$events" --argjson now "$now" --argjson cd "$COOLDOWN" '
   .pending = (reduce $ev[] as $e (.pending // {};
       .[$e.kind].count += 1 | .[$e.kind].level = $e.level

@@ -23,6 +23,7 @@ source "$SCRIPTS/lib.sh"
 STEPS=(00-preflight 10-base 12-collect 15-bws 20-users 30-ssh 40-firewall 50-docker 60-python 70-openbao
        71-openbao-init 72-vpn 73-openbao-domain 80-backup 85-notify 95-openbao-admin 99-finish)
 STATE=/var/lib/vps-setup/steps
+RUNS=/var/lib/vps-setup/runs   # "start end step" per step run (epoch seconds), read by vps-audit-watch
 MOTD=/etc/update-motd.d/99-vps-setup
 
 step_ok()   { [[ " ${STEPS[*]} " == *" $1 "* ]] || die "Unknown step '$1'. Steps: ${STEPS[*]}"; }
@@ -55,11 +56,18 @@ run_step() { # step
   local s="$1"
   echo; info "===== $s ====="
   # Each step runs in its own bash, from the scripts folder, with the terminal for its prompts.
+  # Its time window is logged: vps-audit-watch does not report the root/admin changes a step makes.
+  local t0; t0="$(date +%s)"
+  install -d -m 755 "$(dirname "$RUNS")"
+  echo "$t0 - $s" >> "$RUNS"   # end time added below; "-" = still running
+  run_end() { sed -i "s/^$t0 - $s\$/$t0 $(date +%s) $s/" "$RUNS" 2>/dev/null || true; }
   ( cd "$SCRIPTS" && bash "./$s.sh" ) || {
+    run_end
     warn "Step $s stopped. Fix what it says, then run:  sudo vps-setup"
     notify error "vps-setup: step **$s** stopped on $(hostname -s)."
     exit 1
   }
+  run_end
   mark_done "$s"
 }
 
