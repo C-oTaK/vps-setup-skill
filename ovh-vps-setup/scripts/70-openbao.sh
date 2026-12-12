@@ -69,6 +69,8 @@ install -m 0755 "$SKILL_DIR/scripts/bao-unseal.sh" /usr/local/bin/bao-unseal
 # The audit log (declared in openbao.hcl) grows with every request: rotate it weekly, keep
 # 8 compressed weeks, or sooner past 100M (logrotate runs daily). SIGHUP makes OpenBao reopen the
 # file; if it fails, logrotate exits non-zero so logrotate.service fails and the health check reports it.
+# 'create' names no owner on purpose: the new file takes the old one's owner. logrotate only takes
+# user/group names that exist on the host, and the container's openbao uid/gid usually do not.
 write_file /etc/logrotate.d/openbao-audit 0644 <<CONF || (( $? == 1 ))
 $D/logs/audit.log {
   weekly
@@ -78,7 +80,7 @@ $D/logs/audit.log {
   delaycompress
   missingok
   notifempty
-  create 0600 $OB_UID $OB_GID
+  create 0600
   postrotate
     if docker inspect -f '{{.State.Running}}' openbao 2>/dev/null | grep -q true; then
       docker kill -s HUP openbao >/dev/null 2>&1 || { logger -p user.err -t openbao-audit "SIGHUP failed: OpenBao still writes to the rotated audit log"; exit 1; }
