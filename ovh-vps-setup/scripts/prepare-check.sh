@@ -302,6 +302,10 @@ if [[ $DO_OVH == yes ]]; then
         if [[ "$c1" == 200 && "$c2" == 200 ]]; then
           pass "Keys work: they list your zones and read zone $ZONE"
           warn "These keys cannot show their own rights, so POST/PUT/DELETE on /domain/zone/$ZONE/* are not checked here; the install's DNS step and certbot use them. Keys from the link above can be checked fully."
+        elif [[ "$c1" == 403 && "$c2" == 403 ]]; then
+          # Every call refused, even ones inside the listed rights: the keys (or the OVH account) are
+          # limited to other IP addresses, typically the VPS's. The install checks them from there.
+          warn "OVH refuses every call from this computer (HTTP 403 \"not been granted\"), even ones the keys have rights for: they are most likely limited to the VPS's IP. That is fine: the install's secrets session checks them again from the VPS. If they are not IP-limited, make new ones at the link above."
         else
           fail "Keys refused: GET /domain/zone/ answered HTTP $c1, GET /domain/zone/$ZONE answered HTTP $c2. They need: $(ovh_rights | tr '\n' ';' | sed 's/;$//'). Make new ones at the link above."
         fi
