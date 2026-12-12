@@ -52,7 +52,9 @@ cleanup() {
   if have shred; then find "$TMP" -type f -exec shred -u {} + 2>/dev/null; fi
   rm -rf "$TMP"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+# Ctrl+C stops the check at once (a trap that only cleaned up would let it carry on).
+trap 'echo; echo "Stopped." >&2; exit 130' INT TERM
 
 ask_secret() { # ask_secret VAR "prompt": hidden, from the terminal, never echoed
   local v=""
@@ -290,8 +292,12 @@ if [[ $DO_OVH == yes ]]; then
     if [[ -z "$AK" || -z "$AS" || -z "$CK" ]]; then fail "All three OVH keys are needed."
     else
       cred="$(ovh_get /auth/currentCredential)"; code="$(cat "$TMP/ovh.code" 2>/dev/null)"
-      if [[ "$code" != 200 ]]; then
-        fail "OVH refused the keys (HTTP ${code:-none}: $(jq -r '.message // empty' <<<"$cred" 2>/dev/null)). Check the three values, or make new keys."
+      msg="$(jq -r '.message // empty' <<<"$cred" 2>/dev/null)"
+      if [[ "$code" == 403 && "$msg" =~ [Ii][Pp] ]]; then
+        # Keys limited to the VPS's IP (allowed IPs at creation): OVH refuses them from this computer.
+        warn "OVH refused the keys from this computer (HTTP 403: $msg). If you limited them to the VPS's IP, that is expected: the install checks them again from the VPS. Otherwise check the three values."
+      elif [[ "$code" != 200 ]]; then
+        fail "OVH refused the keys (HTTP ${code:-none}: ${msg:-no message}). Check the three values; keys that expired or were deleted at OVH need new ones (link above)."
       else
         st="$(jq -r '.status' <<<"$cred")"; exp="$(jq -r '.expiration // "never"' <<<"$cred")"
         [[ "$st" == validated ]] && pass "Keys are validated (expire: $exp)" || fail "Key status is '$st', not validated: open the validation link OVH gave you."

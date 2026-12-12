@@ -408,7 +408,8 @@ ovh_keys_from_ini() {
 # ovh_missing_rights <zone>: prints the rights the keys lack, one per line (nothing = all there).
 ovh_missing_rights() {
   local cred z="$1" m p rm rp ok
-  cred="$(ovh_api GET /auth/currentCredential)" || { echo "(the keys are refused by OVH)"; return 0; }
+  cred="$(ovh_api GET /auth/currentCredential)" \
+    || { echo "(OVH refused the keys: $(jq -r '.message // "no answer"' <<<"$cred" 2>/dev/null || echo "no answer"))"; return 0; }
   while read -r m p; do
     ok=no
     while IFS=$'\t' read -r rm rp; do
