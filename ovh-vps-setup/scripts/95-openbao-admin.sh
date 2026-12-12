@@ -20,7 +20,7 @@ NAME="${OPENBAO_ADMIN_USER:-${ADMIN_USER:-admin}}"
 
 # Admin token: the 2-hour setup token from 71-openbao-init.sh, else the root token typed here.
 # A server where this was already done by hand has neither: an empty answer skips the step.
-if [[ -s "$OB_SETUP_TOKEN" ]] && BAO_TOKEN="$(<"$OB_SETUP_TOKEN")" ob - token lookup </dev/null >/dev/null 2>&1; then
+if setup_token_fresh && BAO_TOKEN="$(<"$OB_SETUP_TOKEN")" ob - token lookup </dev/null >/dev/null 2>&1; then
   BAO_TOKEN="$(<"$OB_SETUP_TOKEN")"
 else
   info "No setup token (it lasts 2 h after 71-openbao-init.sh)."

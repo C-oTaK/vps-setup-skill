@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks that the offsite backup can be read and is intact, without touching OpenBao's data.
 # Installed as /usr/local/sbin/vps-backup-verify by 80-backup.sh. Run as root: vps-backup-verify
-#   1. fetches rclone.conf from OpenBao into RAM (with the backup job's token)
+#   1. fetches rclone.conf from OpenBao into RAM (with a 1-hour token of the backup job)
 #   2. lists the remote (readable names = the crypt passwords work)
 #   3. downloads the newest .snap and its .sha256 into a temp dir and checks the checksum
 #   4. shreds the config and removes the temp dir, whatever happens
@@ -16,10 +16,11 @@ TMP="$(mktemp -d /run/vps-setup/verify.XXXXXX)"   # RAM (tmpfs), not disk: the s
 trap 'shred -u "$RCONF" 2>/dev/null || rm -f "$RCONF"; find "$TMP" -type f -exec shred -u {} + 2>/dev/null; rm -rf "$TMP"' EXIT
 
 export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN
-BAO_TOKEN="$(cat /etc/vps-setup/tokens/backup)"
-docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao kv get -mount=vps-setup-skill -field=rclone_conf config/backup > "$RCONF"
-[[ -s "$RCONF" ]] || { echo "No rclone config in OpenBao (config/backup)." >&2; exit 1; }
+BAO_TOKEN="$(vps-job-token backup)"   # 1-hour token of the backup job, revoked just below
+docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao kv get -mount=vps-setup-skill -field=rclone_conf config/backup > "$RCONF" || true
+docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao token revoke -self >/dev/null 2>&1 || true
 unset BAO_TOKEN
+[[ -s "$RCONF" ]] || { echo "No rclone config in OpenBao (config/backup)." >&2; exit 1; }
 
 R=(rclone --config "$RCONF")
 echo "== Files on $BACKUP_RCLONE_REMOTE (newest last) =="

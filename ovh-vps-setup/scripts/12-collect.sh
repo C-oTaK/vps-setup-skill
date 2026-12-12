@@ -61,7 +61,7 @@ fi
 
 # --- OVH API keys ---------------------------------------------------------------------------------
 if [[ -n "${OPENBAO_DOMAIN:-}" ]] && ! have ovh_ini \
-   && ! { [[ -s "$OB_TOKENS/certbot" ]] && ob_get certbot ovh_ini >/dev/null 2>&1; }; then
+   && ! { ob_has certbot && ob_get certbot ovh_ini >/dev/null 2>&1; }; then
   section "OVH API keys (domain $OPENBAO_DOMAIN)"
   ZONE="$(ovh_zone "$OPENBAO_DOMAIN")"
   while :; do
@@ -87,7 +87,7 @@ hook_ok() { # webhook URL exists (GET, nothing posted); URL passed in a RAM curl
   shred -u "$cfg"; return $r
 }
 if [[ "${NOTIFY_ENABLED:-no}" == yes && -z "${DISCORD_WEBHOOK_URL:-}" ]] && ! have discord_webhook \
-   && ! { [[ -s "$OB_TOKENS/alerts" ]] && ob_get alerts webhook_url >/dev/null 2>&1; }; then
+   && ! { ob_has alerts && ob_get alerts webhook_url >/dev/null 2>&1; }; then
   section "Discord alerts"
   until ask u "Webhook URL for errors and warnings"; hook_ok "$u"; do warn "Not a working Discord webhook. Again."; done
   printf '%s' "$u" | collect_put discord_webhook
@@ -103,7 +103,7 @@ fi
 # --- Google Drive: rclone config built here -----------------------------------------------------------
 RCONF="$OB_RUN/rclone.conf"
 if [[ -n "${BACKUP_RCLONE_REMOTE:-}" && ! -s "$RCONF" ]] \
-   && ! { [[ -s "$OB_TOKENS/backup" ]] && ob_get backup rclone_conf >/dev/null 2>&1; }; then
+   && ! { ob_has backup && ob_get backup rclone_conf >/dev/null 2>&1; }; then
   section "Google Drive (encrypted offsite backups)"
   command -v rclone >/dev/null || die "rclone is missing: run 10-base first."
   crypt="${BACKUP_RCLONE_REMOTE%%:*}"; drive=gdrive; [[ "$crypt" != gdrive ]] || drive=gdrive-raw

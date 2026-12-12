@@ -2,14 +2,17 @@
 # Optional: Discord alerts. Skipped when NOTIFY_ENABLED is not "yes".
 #   - the webhook lives in OpenBao (vps-setup-skill/config/alerts): imported from config.env by
 #     71-openbao-init.sh, or asked here at a hidden prompt; saved to Bitwarden SM when enabled
-#   - vps-notify reads it with the read-only "alerts" job token at each alert
+#   - vps-notify reads it at each alert with a 1-hour token of the read-only "alerts" job
 #   - NOTIFY_FALLBACK=yes keeps root-only copies of both webhooks, used only while OpenBao is down,
 #     sealed or unreachable
-#   - daily health check (errors + warnings) and an error as soon as the backup, VPN maintenance
-#     or certificate renewal job fails
+#   - daily health check (errors + warnings, failed services with why they failed) and an error as
+#     soon as the backup, VPN maintenance, certificate renewal or log rotation job fails
+#   - every 5 minutes, unusual access in the OpenBao audit log (vps-audit-watch.sh)
 source "$(dirname "$0")/lib.sh"; require_root; load_config
 [[ "${NOTIFY_ENABLED:-no}" == yes ]] || { info "NOTIFY_ENABLED is not yes: skipping."; exit 0; }
 [[ "$(bao_sealed)" == false ]] || die "OpenBao must be running and unsealed (run 70/71 first)."
+[[ "${AUDIT_QUIET_HOURS:-00-07}" =~ ^([01][0-9]|2[0-3])-([01][0-9]|2[0-3])$ ]] \
+  || die "AUDIT_QUIET_HOURS must look like 00-07 (from hour - to hour, local time)."
 D=/etc/vps-notify
 install -d -m 700 "$D"
 valid() { [[ "$1" =~ ^https://(discord|discordapp)\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+$ ]]; }
@@ -27,7 +30,7 @@ valid "$URL" || die "That is not a Discord webhook URL (https://discord.com/api/
 [[ -z "$INFO" ]] || valid "$INFO" || die "DISCORD_INFO_WEBHOOK_URL is not a Discord webhook URL."
 [[ "$URL" != "$INFO" ]] || warn "Both webhooks are the same: successes and alerts will share a channel."
 WANT="$(jq -cn --arg u "$URL" --arg i "$INFO" '{webhook_url: $u} + (if $i != "" then {info_webhook_url: $i} else {} end)')"
-HAVE="$(ob "$OB_TOKENS/alerts" kv get -mount="$OB_MOUNT" -format=json config/alerts 2>/dev/null | jq -c '.data.data' 2>/dev/null || true)"
+HAVE="$(ob "$(ob_job alerts)" kv get -mount="$OB_MOUNT" -format=json config/alerts 2>/dev/null | jq -c '.data.data' 2>/dev/null || true)"
 [[ "$HAVE" == "$WANT" ]] || ob_put alerts <<<"$WANT"
 [[ "$(ob_get alerts webhook_url)" == "$URL" ]] || die "Webhook read back from OpenBao differs."
 collect_forget discord_webhook discord_info_webhook
@@ -52,9 +55,12 @@ NOTIFY_LEVEL="${NOTIFY_LEVEL:-info}"
 NOTIFY_NAME="${SERVER_HOSTNAME:-$(hostname)}"
 SKILL_DIR="$SKILL_DIR"
 BACKUP_DIR="$BACKUP_DIR"
+AUDIT_QUIET_HOURS="${AUDIT_QUIET_HOURS:-00-07}"
 CONF
 install -m 0750 "$SKILL_DIR/scripts/vps-notify.sh" /usr/local/sbin/vps-notify
 install -m 0750 "$SKILL_DIR/scripts/vps-health.sh" /usr/local/sbin/vps-health
+install -m 0750 "$SKILL_DIR/scripts/vps-unit-log.sh" /usr/local/sbin/vps-unit-log
+install -m 0750 "$SKILL_DIR/scripts/vps-audit-watch.sh" /usr/local/sbin/vps-audit-watch
 # --- Daily health check ------------------------------------------------------------------------------
 write_file /etc/systemd/system/vps-health.service 0644 <<'CONF' || (( $? == 1 ))
 [Unit]
@@ -74,6 +80,23 @@ Persistent=true
 WantedBy=timers.target
 CONF
 
+# --- OpenBao audit log watch, every 5 minutes (vps-audit-watch.sh) ----------------------------------
+write_file /etc/systemd/system/vps-audit-watch.service 0644 <<'CONF' || (( $? == 1 ))
+[Unit]
+Description=Discord alert on unusual access in the OpenBao audit log
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vps-audit-watch
+CONF
+write_file /etc/systemd/system/vps-audit-watch.timer 0644 <<'CONF' || (( $? == 1 ))
+[Unit]
+Description=Check the OpenBao audit log every 5 minutes
+[Timer]
+OnCalendar=*:0/5
+[Install]
+WantedBy=timers.target
+CONF
+
 # --- Immediate error when a scheduled job fails ----------------------------------------------------
 write_file /etc/systemd/system/vps-notify-failure@.service 0644 <<'CONF' || (( $? == 1 ))
 [Unit]
@@ -82,14 +105,15 @@ Description=Discord alert for failed %i
 Type=oneshot
 ExecStart=/usr/local/sbin/vps-notify failed %i
 CONF
-for unit in openbao-backup vpn-maintain certbot; do
+for unit in openbao-backup vpn-maintain certbot logrotate vps-audit-watch; do
   write_file "/etc/systemd/system/$unit.service.d/notify.conf" 0644 <<'CONF' || (( $? == 1 ))
 [Unit]
 OnFailure=vps-notify-failure@%N.service
 CONF
 done
 systemctl daemon-reload
-systemctl enable --now vps-health.timer
+systemctl enable --now vps-health.timer vps-audit-watch.timer
+vps-audit-watch || warn "vps-audit-watch could not read the audit log yet."   # first run: marks where to start
 
 vps-notify warning "Test: alerts are on for ${SERVER_HOSTNAME:-this server} (errors and warnings land here)." \
   && ok "Test alert sent to Discord." || die "Could not reach Discord: check the webhook."

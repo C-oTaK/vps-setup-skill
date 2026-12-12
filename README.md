@@ -42,13 +42,13 @@ gives private, TLS-protected access to OpenBao.
 | Network | UFW + fail2ban | Deny by default, brute-force bans | `40-firewall` | ✅ |
 | Runtime | Docker | Engine + Compose, ports on localhost only, hardened daemon | `50-docker` | ✅ |
 | Runtime | Python | Miniforge (conda-forge), `dev` env with latest Python | `60-python` | ✅ |
-| Secrets | OpenBao | Vault on 127.0.0.1, KV v2, audit log, per-job tokens | `70-openbao`, `71-openbao-init` | ✅ |
+| Secrets | OpenBao | Vault on 127.0.0.1, KV v2, audit log, per-job single-use logins (1-hour tokens) | `70-openbao`, `71-openbao-init` | ✅ |
 | Secrets | Admin login | Your own OpenBao login (userpass), root token revoked | `95-openbao-admin` | ✅ |
 | Backups | Snapshots | Daily OpenBao snapshots, optional encrypted copy to Google Drive (rclone) | `80-backup` | ✅ |
 | Secrets | Bitwarden SM | Generated secrets stored in Bitwarden | `15-bws` | Optional |
 | Network | OpenVPN | Self-hosted VPN, own PKI, per-device certificates | `72-vpn` | Optional |
 | Network | Domain + TLS | Let's Encrypt for OpenBao via OVH DNS; the DNS record is created automatically | `73-openbao-domain` | Optional |
-| Alerts | Discord | Errors, warnings, daily health check, success messages | `85-notify` | Optional |
+| Alerts | Discord | Errors with why they failed, warnings, unusual OpenBao access, daily health check, success messages | `85-notify` | Optional |
 | Checks | Prepare | Guided preparation and a read-only check of config, downloads, DNS, OVH keys, Drive, Discord | `prepare-check` | ✅ |
 | Access | Bootstrap | From your computer: SSH config, old host keys, deploy key, clone, start | `bootstrap` | ✅ |
 | System | Finish | Clean-up: config file, setup tokens, OVH's ubuntu account, final audit | `99-finish` | ✅ |

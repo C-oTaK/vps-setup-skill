@@ -11,7 +11,7 @@ source "$(dirname "$0")/lib.sh"; require_root; load_config
 
 # --- config.env -----------------------------------------------------------------------------------
 if [[ -f "$SKILL_DIR/config.env" ]]; then
-  if command -v vps-config >/dev/null && [[ -s "$OB_TOKENS/init" ]]; then
+  if command -v vps-config >/dev/null && ob_has init; then
     vps-config forget-file || warn "config.env kept: see the message above, then run: vps-config forget-file"
   else
     warn "config.env kept: OpenBao has no copy of the settings yet (71-openbao-init.sh)."
@@ -26,7 +26,7 @@ if bws_enabled && [[ "${BWS_KEEP_TOKEN:-no}" != yes ]] && [[ -s "$BWS_RUN_TOKEN"
 fi
 
 # --- setup token ----------------------------------------------------------------------------------
-if [[ -s "$OB_SETUP_TOKEN" ]]; then
+if setup_token_fresh; then
   ob "$OB_SETUP_TOKEN" token revoke -self >/dev/null 2>&1 || true
   rm -f "$OB_SETUP_TOKEN"; ok "Setup token revoked."
 fi
