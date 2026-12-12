@@ -409,6 +409,7 @@ VPN**: the name points to the VPN address and no port is opened on the internet.
    POST    /domain/zone/example.com/*
    PUT     /domain/zone/example.com/*
    DELETE  /domain/zone/example.com/*
+   GET     /auth/currentCredential      (optional: lets the checks read these rights back)
    ```
    That lets certbot add and remove its temporary TXT record in this one zone and nothing else in
    the OVH account. Keep the first line: the certbot-dns-ovh packaged in Ubuntu lists the zones

@@ -408,8 +408,17 @@ ovh_keys_from_ini() {
 # ovh_missing_rights <zone>: prints the rights the keys lack, one per line (nothing = all there).
 ovh_missing_rights() {
   local cred z="$1" m p rm rp ok
-  cred="$(ovh_api GET /auth/currentCredential)" \
-    || { echo "(OVH refused the keys: $(jq -r '.message // "no answer"' <<<"$cred" 2>/dev/null || echo "no answer"))"; return 0; }
+  if ! cred="$(ovh_api GET /auth/currentCredential)"; then
+    local msg; msg="$(jq -r '.message // "no answer"' <<<"$cred" 2>/dev/null || echo "no answer")"
+    # Keys without GET /auth/currentCredential cannot show their rights: test the read ones
+    # instead (the write ones are used, and so tested, by 73-openbao-domain and certbot).
+    if [[ "$msg" == *"not been granted"* ]]; then
+      ovh_api GET /domain/zone/ >/dev/null || echo "GET /domain/zone/"
+      ovh_api GET "/domain/zone/$z" >/dev/null || echo "GET /domain/zone/$z/*"
+      return 0
+    fi
+    echo "(OVH refused the keys: $msg)"; return 0
+  fi
   while read -r m p; do
     ok=no
     while IFS=$'\t' read -r rm rp; do
