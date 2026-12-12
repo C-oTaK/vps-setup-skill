@@ -5,6 +5,7 @@
 #   - The 2-hour setup token: revoked.
 #   - OVH's 'ubuntu' account: deleted, but only once your own login (ADMIN_USER) is proven to work
 #     over SSH and no 'ubuntu' session is still open.
+#   - claude's GitHub key: checked against GitHub, shown again with where to add it if unknown.
 #   - 90-audit.sh, and a reminder when a reboot is pending.
 # Safe to run again: every part skips what is already done.
 source "$(dirname "$0")/lib.sh"; require_root; load_config
@@ -60,6 +61,23 @@ fi
 if compgen -G "$COLLECT_DIR/*" >/dev/null; then
   warn "Unused secrets from the secrets session: $(find "$COLLECT_DIR" -type f -printf '%f '). Shredding them."
   find "$COLLECT_DIR" -type f -exec shred -u {} +
+fi
+
+# --- claude's GitHub key --------------------------------------------------------------------------
+# 20-users made it and printed it mid-install, easy to miss: say again whether GitHub knows it.
+CK="/home/${CLAUDE_USER}/.ssh/id_ed25519_github.pub"
+if [[ -s "$CK" ]]; then
+  gh_out="$(as_user "$CLAUDE_USER" 'ssh -o BatchMode=yes -o ConnectTimeout=10 -T git@github.com' 2>&1 || true)"
+  if grep -q "successfully authenticated" <<<"$gh_out"; then
+    ok "GitHub knows $CLAUDE_USER's key: $(grep -o 'Hi [^!]*' <<<"$gh_out" | head -1)."
+  else
+    echo
+    warn "GitHub does not know $CLAUDE_USER's key yet, so $CLAUDE_USER cannot clone your projects."
+    warn "Add it on GitHub: a project repo > Settings > Deploy keys > Add (read-only, one repo; recommended),"
+    warn "or your account > Settings > SSH keys (every repo you can see). The key:"
+    cat "$CK"
+    info "Then, as $CLAUDE_USER: sudo -iu $CLAUDE_USER, cd ~/projects && git clone git@github.com:<owner>/<repo>.git (SKILL.md section 6)."
+  fi
 fi
 
 # --- audit ------------------------------------------------------------------------------------------
