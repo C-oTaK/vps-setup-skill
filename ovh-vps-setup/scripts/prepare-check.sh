@@ -297,8 +297,8 @@ if [[ $DO_OVH == yes ]]; then
       if [[ "$code" == 403 && "$msg" == *"not been granted"* ]]; then
         # Keys made without GET /auth/currentCredential (earlier links, or by hand): valid, but their
         # rights cannot be read back. Test what can be tested without changing anything.
-        ovh_get /domain/zone/ >/dev/null; c1="$(cat "$TMP/ovh.code")"
-        ovh_get "/domain/zone/$ZONE" >/dev/null; c2="$(cat "$TMP/ovh.code")"
+        ovh_get /domain/zone/ >/dev/null; c1="$(cat "$TMP/ovh.code" 2>/dev/null)"
+        ovh_get "/domain/zone/$ZONE" >/dev/null; c2="$(cat "$TMP/ovh.code" 2>/dev/null)"
         if [[ "$c1" == 200 && "$c2" == 200 ]]; then
           pass "Keys work: they list your zones and read zone $ZONE"
           warn "These keys cannot show their own rights, so POST/PUT/DELETE on /domain/zone/$ZONE/* are not checked here; the install's DNS step and certbot use them. Keys from the link above can be checked fully."
