@@ -427,7 +427,7 @@ if [[ -n "$HOST" ]]; then
   done
   if [[ -n "$KEY" ]]; then IDOPT=(-o IdentitiesOnly=yes -i "$KEY"); info "SSH key: $KEY (matches ADMIN_SSH_PUBKEY)"
   else warn "No private key in ~/.ssh matches ADMIN_SSH_PUBKEY: ssh tries its default keys and agent. bootstrap.sh needs the matching key in ~/.ssh."; fi
-  if out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes "${IDOPT[@]}" \
+  if out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes ${IDOPT[@]+"${IDOPT[@]}"} \
         "$HOST_USER@$HOST" '. /etc/os-release; echo "$PRETTY_NAME"; uname -m; sudo -n true 2>/dev/null && echo SUDO_OK' 2>&1)"; then
     pass "SSH with your key works: $(sed -n 1p <<<"$out") ($(sed -n 2p <<<"$out"))"
     grep -q SUDO_OK <<<"$out" && pass "$HOST_USER has sudo without a password (OVH default)" \
