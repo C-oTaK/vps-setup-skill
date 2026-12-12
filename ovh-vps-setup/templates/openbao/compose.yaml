@@ -1,0 +1,36 @@
+# /opt/openbao/compose.yaml (generated from the skill template)
+name: openbao
+services:
+  openbao:
+    image: openbao/openbao:__VERSION__
+    container_name: openbao
+    command: ["server"]            # reads /openbao/config/*.hcl
+    restart: unless-stopped
+    cap_add: [IPC_LOCK]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 512m                # idle use is about 100 MB
+    pids_limit: 256
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+    ports:
+      - "127.0.0.1:8200:8200"      # host only; reach the UI with: ssh -L 8200:127.0.0.1:8200 admin@vps
+    volumes:
+      - ./config:/openbao/config:ro
+      - ./data:/openbao/data
+      - ./logs:/openbao/logs
+      - ./seal:/openbao/seal:ro        # auto-unseal key (empty with manual unseal)
+      - __BACKUP_DIR__:/openbao/backup
+    networks: [default, secrets]
+    healthcheck:
+      test: ["CMD", "bao", "status"]   # exit 2 (sealed) counts as unhealthy, on purpose
+      interval: 2m
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 5s
+networks:
+  secrets:
+    external: true                 # created by 50-docker.sh, internal (no internet egress)

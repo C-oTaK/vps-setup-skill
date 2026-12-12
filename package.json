@@ -1,0 +1,19 @@
+{
+  "name": "vps-setup-skill",
+  "private": true,
+  "description": "Claude skill that sets up and hardens an OVH VPS for Docker-based Claude projects",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=26.13"
+  },
+  "scripts": {
+    "release": "semantic-release",
+    "commitlint": "commitlint"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "conventional-changelog-conventionalcommits": "^10.4.1",
+    "semantic-release": "^26.0.2"
+  }
+}

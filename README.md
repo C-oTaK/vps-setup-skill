@@ -1,1 +1,109 @@
 # vps-setup-skill
+
+A Claude skill, `ovh-vps-setup`, that turns a fresh OVH Ubuntu LTS VPS into a hardened host for
+Claude projects: key-only SSH on a custom port, UFW + fail2ban, unattended security updates,
+Docker bound to localhost, Miniforge Python, and OpenBao for secrets with encrypted offsite backups.
+Optional: generated secrets go straight to Bitwarden Secrets Manager, and a self-hosted OpenVPN
+gives private, TLS-protected access to OpenBao.
+
+## In short
+
+- **Goal:** turn a fresh OVH VPS into a safe home for projects that Claude builds and runs, in a
+  few guided steps. One command, `vps-setup`, runs them all, remembers progress and continues
+  after a reboot or a failed step.
+- **Locked-down access:** SSH with keys only on a custom port, a firewall that blocks everything
+  else, automatic bans for brute-force attempts, automatic security updates.
+- **Two accounts:** your own login (named in the config, e.g. `otak-vps`, with sudo behind a
+  password; root can't log in over SSH), and a `claude` account without sudo (Docker only) that
+  works on projects.
+- **Every project in Docker:** each runs in its own containers, private to the server unless you
+  publish it on purpose.
+- **Secrets in OpenBao:** projects read passwords and API keys from a vault instead of files, with
+  daily encrypted backups to Google Drive.
+- **No secrets lying around:** after the first run, settings and secrets live in OpenBao; each
+  scheduled job fetches only its own secret when it runs, and the local config file can be deleted.
+- **Optional extras:** generated secrets saved straight to Bitwarden, a self-hosted VPN (OpenVPN)
+  to reach the vault from your devices, your own domain with a free certificate for it, and
+  Discord alerts when something fails or needs attention, and success messages (backups,
+  renewals) on a second webhook.
+- **Prepared first:** a guided checklist ([`PREPARE.md`](ovh-vps-setup/PREPARE.md)) and `prepare-check.sh` check config, downloads, DNS, OVH key rights, Google Drive, Discord and the VPS before anything changes.
+- **Restorable:** a plain-language restore runbook (same server, new VPS, Drive only, practice drill) is in [`ovh-vps-setup/RESTORE.md`](ovh-vps-setup/RESTORE.md); `vps-backup-verify` checks the offsite copy in one command.
+- **Versioned:** each release is a git tag; the server runs a chosen tag and updates with git.
+
+## Features
+
+| Area | Component | What you get | Script | |
+|---|---|---|---|---|
+| System | Base | Updates, swap, timezone, automatic security updates | `10-base` | ✅ |
+| Secrets | Secrets session | Every secret typed once, checked, kept in RAM until used | `12-collect` | ✅ |
+| Access | Users | Admin login (sudo with password), `claude` without sudo, no root over SSH | `20-users` | ✅ |
+| Access | Shell | zsh + oh-my-zsh (agnoster) for every account | `20-users` | ✅ |
+| Access | SSH | Keys only, custom port, modern ciphers, safe two-phase switch | `30-ssh` | ✅ |
+| Network | UFW + fail2ban | Deny by default, brute-force bans | `40-firewall` | ✅ |
+| Runtime | Docker | Engine + Compose, ports on localhost only, hardened daemon | `50-docker` | ✅ |
+| Runtime | Python | Miniforge (conda-forge), `dev` env with latest Python | `60-python` | ✅ |
+| Secrets | OpenBao | Vault on 127.0.0.1, KV v2, audit log, per-job single-use logins (1-hour tokens) | `70-openbao`, `71-openbao-init` | ✅ |
+| Secrets | Admin login | Your own OpenBao login (userpass), root token revoked | `95-openbao-admin` | ✅ |
+| Backups | Snapshots | Daily OpenBao snapshots, optional encrypted copy to Google Drive (rclone) | `80-backup` | ✅ |
+| Secrets | Bitwarden SM | Generated secrets stored in Bitwarden | `15-bws` | Optional |
+| Network | OpenVPN | Self-hosted VPN, own PKI, per-device certificates | `72-vpn` | Optional |
+| Network | Domain + TLS | Let's Encrypt for OpenBao via OVH DNS; the DNS record is created automatically | `73-openbao-domain` | Optional |
+| Alerts | Discord | Errors with why they failed, warnings, unusual OpenBao access, daily health check, success messages | `85-notify` | Optional |
+| Checks | Prepare | Guided preparation and a read-only check of config, downloads, DNS, OVH keys, Drive, Discord | `prepare-check` | ✅ |
+| Access | Bootstrap | From your computer: SSH config, old host keys, deploy key, clone, start | `bootstrap` | ✅ |
+| System | Finish | Clean-up: config file, setup tokens, OVH's ubuntu account, final audit | `99-finish` | ✅ |
+| Checks | Audit | Read-only security report | `90-audit` | ✅ |
+
+Scripts live in [`ovh-vps-setup/scripts/`](ovh-vps-setup/scripts/). ✅ steps always run; optional
+ones are turned on in `config.env` (`BWS_ENABLED`, `VPN_ENABLED`, `OPENBAO_DOMAIN`, `NOTIFY_ENABLED`).
+
+See [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md) for what it builds and how to run it.
+
+**Seeing `?` instead of arrows in the shell prompt?** Install the MesloLGS NF font on the computer
+you connect from and select it in your terminal (links and steps in SKILL.md, Troubleshooting).
+
+## Get it onto the VPS
+
+Run `./ovh-vps-setup/scripts/bootstrap.sh --host <ip>` from your computer, once PREPARE.md is done.
+It sets up your SSH config and the deploy key, clones the right version onto the VPS and starts
+the install. What it does is in step 1 of SKILL.md.
+
+Under the hood, the VPS clones this repository with git and runs the scripts from a checked-out release tag:
+the tag is the version. Updating is `git fetch --tags && git checkout <new tag>`. Step 1 of
+[`SKILL.md`](ovh-vps-setup/SKILL.md#1-bootstrap-from-your-computer-bootstrapsh) has the commands by hand,
+including the read-only deploy key the VPS needs because the repository is private. Then run
+`sudo bash /opt/vps-setup-skill/ovh-vps-setup/scripts/vps-setup.sh` once; after that, `sudo vps-setup`.
+
+## Releases
+
+Versions are cut automatically by [semantic-release](https://semantic-release.org) from the
+commit messages:
+
+| Branch    | Release              | Example         |
+|-----------|----------------------|-----------------|
+| `develop` | prerelease, `beta`   | `1.0.0-beta.1`  |
+| `main`    | stable               | `1.0.0`         |
+
+Each release is a git tag (`v1.0.0-beta.1`, `v1.0.0`, ...) with GitHub release notes; nothing is
+packaged. Check out a tag on the VPS to run exactly that version.
+
+### Commit messages
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org); a check on every pull
+request enforces it.
+
+| Prefix | Effect |
+|---|---|
+| `fix:` | patch (1.0.**1**) |
+| `feat:` | minor (1.**1**.0) |
+| `feat!:` or a `BREAKING CHANGE:` footer | major (**2**.0.0) |
+| `docs:`, `chore:`, `ci:`, `refactor:`, `test:`, `style:`, `build:`, `perf:` | no release |
+
+### Workflow
+
+1. Branch from `develop`, open a pull request into `develop`.
+2. Merge it with a **merge commit or rebase** (a squash merge keeps only the PR title, so give the
+   PR a conventional title if you squash). The merge publishes the next `-beta.N`.
+3. When a beta is good, open a pull request from `develop` into `main` and merge it with a
+   **merge commit**. That publishes the stable version.
+4. Merge `main` back into `develop` so the next betas build on the stable tag.
