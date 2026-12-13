@@ -237,9 +237,13 @@ docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao kv get -mount=vps-setup-skill -
 docker exec -e BAO_TOKEN -e BAO_ADDR openbao bao token revoke -self >/dev/null 2>&1 || true
 exit $rc
 CONF
+  # certbot-dns-ovh leaves its _acme-challenge TXT records behind: the post hook removes them
+  # with the keys still in RAM, then shreds the keys (acme-dns-cleanup.sh).
+  install -m 0750 "$SKILL_DIR/scripts/acme-dns-cleanup.sh" /usr/local/sbin/acme-dns-cleanup
   write_file /etc/letsencrypt/renewal-hooks/post/10-ovh-ini 0750 <<'CONF' || (( $? == 1 ))
 #!/bin/sh
-# Remove the OVH API keys from RAM after the renewal.
+# Remove the challenge records certbot left in the OVH zones, then the OVH API keys from RAM.
+[ ! -e /run/vps-setup/ovh.ini ] || /usr/local/sbin/acme-dns-cleanup /run/vps-setup/ovh.ini || true
 [ ! -e /run/vps-setup/ovh.ini ] || shred -u /run/vps-setup/ovh.ini
 CONF
 }
