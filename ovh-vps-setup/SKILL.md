@@ -420,6 +420,11 @@ VPN**: the name points to the VPN address and no port is opened on the internet.
    the hidden prompts of `12-collect` (or of `73-openbao-domain.sh` when run alone); never in the chat. They are kept in OpenBao
    (`vps-setup-skill/config/certbot`) and Bitwarden SM when enabled; certbot gets them in RAM
    (`/run/vps-setup/ovh.ini`) only during a renewal, through its pre/post hooks.
+   certbot-dns-ovh does not delete the `_acme-challenge` TXT records it creates (its cleanup finds
+   nothing and reports success), so the post hook runs `acme-dns-cleanup` first: it deletes every
+   `_acme-challenge` TXT record in the zones the keys manage, refreshes them, and sends a Discord
+   warning if one cannot be deleted. Records left by earlier versions go at the next renewal, or
+   with `sudo /etc/letsencrypt/renewal-hooks/pre/10-ovh-ini && sudo /etc/letsencrypt/renewal-hooks/post/10-ovh-ini`.
 3. `config.env`: `OPENBAO_DOMAIN="bao.example.com"`, then
    run `73-openbao-domain.sh`. It gets the certificate, installs it for stunnel and checks a renewal
    dry run. `certbot.timer` renews it; its deploy hook restarts stunnel.
