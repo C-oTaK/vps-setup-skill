@@ -1,0 +1,56 @@
+flowchart LR
+  admin["👤 You<br/>(admin)"]
+  dev["📱 Your devices<br/>with a VPN profile"]
+  gh["🐙 GitHub<br/>code"]
+  subgraph vps["🖥️ VPS (OVH, Ubuntu)"]
+    direction LR
+    subgraph z1["Zone 1 · Entrance (internet-facing)"]
+      ufw["🧱 UFW firewall<br/>opens only the SSH port<br/>and the VPN port;<br/>rate-limits SSH"]
+      f2b["🚫 fail2ban<br/>bans IPs after<br/>failed logins"]
+      ssh["🔑 sshd<br/>keys only, no root"]
+      ovpn["🔒 OpenVPN<br/>(optional: VPN_ENABLED)"]
+    end
+    subgraph z2["Zone 2 · Server (127.0.0.1 only)"]
+      stun["🔐 stunnel TLS :8443<br/>only on the VPN interface<br/>(VPN_OPENBAO)"]
+      ob[("🗝️ OpenBao<br/>vault + audit log<br/>port 8200 local only")]
+      prj["📦 Project containers<br/>run by claude"]
+    end
+    subgraph z3["Zone 3 · Scheduled jobs (systemd timers)"]
+      bk["💾 Backup"]
+      hl["🩺 Health check"]
+      aw["👁️ Audit watch"]
+      mt["🔧 VPN + cert upkeep"]
+    end
+  end
+  drive["☁️ Google Drive<br/>encrypted backups<br/>(BACKUP_RCLONE_REMOTE)"]
+  dc["💬 Discord<br/>alerts (optional: NOTIFY_ENABLED)"]
+  bw["🔐 Bitwarden SM<br/>(optional: BWS_ENABLED)"]
+  ovh["🌐 OVH DNS + Let's Encrypt<br/>(optional: OPENBAO_DOMAIN)"]
+
+  admin -->|"1 connect"| ufw
+  ufw -->|"2 SSH allowed"| ssh
+  ssh -->|"3 shell"| prj
+  f2b -.->|"reads failed logins"| ssh
+  f2b -.->|"blocks IPs"| ufw
+  dev -->|"VPN port"| ufw
+  ufw --> ovpn --> stun -->|"TLS"| ob
+  ssh -.->|"SSH tunnel -L<br/>(also possible)"| ob
+  gh -->|"git clone"| prj
+  prj <-->|"secrets network"| ob
+  bk & mt -->|"own 1-hour login"| ob
+  ob -->|"audit log"| aw
+  bk -->|"encrypted copy"| drive
+  bk & hl & aw & mt -->|"alerts"| dc
+  ob -.->|"generated secrets"| bw
+  mt -.->|"DNS challenge"| ovh
+
+  %% Explicit colors so the diagram reads the same in light and dark mode
+  classDef box fill:#ffffff,stroke:#334155,stroke-width:1.5px,color:#0f172a
+  classDef optional fill:#ffffff,stroke:#334155,stroke-width:1.5px,color:#0f172a,stroke-dasharray:5 5
+  class admin,dev,gh,ufw,f2b,ssh,stun,ob,prj,bk,hl,aw,mt,drive box
+  class ovpn,bw,ovh,dc optional
+  style vps fill:#f5f3ff,stroke:#7c3aed,color:#1e1b4b
+  style z1 fill:#ecfeff,stroke:#0891b2,color:#164e63
+  style z2 fill:#fff7ed,stroke:#ea580c,color:#7c2d12
+  style z3 fill:#f0fdf4,stroke:#16a34a,color:#14532d
+  linkStyle default stroke:#64748b,stroke-width:1.5px
