@@ -62,6 +62,31 @@ See [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md) for what it builds and ho
 **Seeing `?` instead of arrows in the shell prompt?** Install the MesloLGS NF font on the computer
 you connect from and select it in your terminal (links and steps in SKILL.md, Troubleshooting).
 
+## Everyday commands
+
+The full list is in [`docs/CHEATSHEET-QUICK.md`](docs/CHEATSHEET-QUICK.md) (one page, command → what it does)
+and [`docs/CHEATSHEET.md`](docs/CHEATSHEET.md) (by service, with logs and troubleshooting). The ones you
+will use most, on the VPS:
+
+```bash
+sudo vps-setup                      # run the install steps not done yet (resumes after a reboot)
+vps-setup status                    # which steps are done, which is next
+sudo vps-setup rerun <step>         # run one step again after changing a setting
+sudo vps-config show                # print the settings kept in OpenBao
+bao status                          # is OpenBao sealed?
+bao-unseal                          # unseal after a reboot (3 of 5 keys, hidden prompt)
+sudo systemctl start openbao-backup # take a backup now
+sudo vps-backup-verify              # check the Google Drive copy is readable and intact
+sudo vps-notify info "hello"        # test the Discord alerts
+sudo vpn-client add <name>          # new VPN device profile
+systemctl list-timers               # scheduled jobs and their next run
+systemctl --failed                  # units that failed
+```
+- `vps-setup` is the installer: it remembers finished steps, so re-running it is safe.
+- `vps-config` reads the settings from OpenBao, where they live after the first run.
+- `bao` is a small wrapper that runs OpenBao's CLI inside its Docker container.
+- `systemctl list-timers` lists every scheduled job (backup, daily check, audit watch, VPN maintenance).
+
 ## Get it onto the VPS
 
 Run `./ovh-vps-setup/scripts/bootstrap.sh --host <ip>` from your computer, once PREPARE.md is done.
