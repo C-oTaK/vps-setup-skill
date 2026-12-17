@@ -43,6 +43,69 @@ you on Discord when something is wrong. Dashed boxes are optional.
 - **Backups and alerts:** the vault is snapshotted every day (kept on the server and, encrypted, on Google Drive), and Discord tells you when something fails or needs attention.
 - Ports, commands and per-service details: [`docs/CHEATSHEET.md`](docs/CHEATSHEET.md) and [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md).
 
+### Detailed view
+
+**What this shows:** the expected result after a full install. Parts marked *optional* are switched on or off in `config.env` with a `yes`/`no` (or filled-in) variable, so your server only has the ones you enabled:
+
+| Optional part | Variable | Default |
+|---|---|---|
+| OpenVPN and the TLS front for OpenBao (remote access to the vault) | `VPN_ENABLED` (+ `VPN_OPENBAO`) | `no` |
+| Domain name and Let's Encrypt certificate for the vault | `OPENBAO_DOMAIN` | empty (off) |
+| Bitwarden Secrets Manager copy of generated secrets | `BWS_ENABLED` | `no` |
+| Discord alerts | `NOTIFY_ENABLED` | `no` |
+| Google Drive copy of the backups | `BACKUP_RCLONE_REMOTE` | `gdrive-crypt:openbao` (empty = no offsite copy) |
+
+OpenBao is never exposed to the internet: it listens on `127.0.0.1` only. With the VPN on, it is reached through the VPN and TLS. Without the VPN, there is no network path to it other than the SSH tunnel (`ssh -L`) that SSH allows for key holders; they still need an OpenBao login.
+
+```mermaid
+flowchart LR
+  admin["👤 You<br/>(admin)"]
+  dev["📱 Your devices<br/>with a VPN profile"]
+  gh["🐙 GitHub<br/>code"]
+  subgraph vps["🖥️ VPS (OVH, Ubuntu)"]
+    direction LR
+    subgraph z1["Zone 1 · Entrance (internet-facing)"]
+      ufw["🧱 UFW firewall<br/>opens only the SSH port<br/>and the VPN port;<br/>rate-limits SSH"]
+      f2b["🚫 fail2ban<br/>bans IPs after<br/>failed logins"]
+      ssh["🔑 sshd<br/>keys only, no root"]
+      ovpn["🔒 OpenVPN<br/>(optional: VPN_ENABLED)"]
+    end
+    subgraph z2["Zone 2 · Server (127.0.0.1 only)"]
+      stun["🔐 stunnel TLS :8443<br/>only on the VPN interface<br/>(VPN_OPENBAO)"]
+      ob[("🗝️ OpenBao<br/>vault + audit log<br/>port 8200 local only")]
+      prj["📦 Project containers<br/>run by claude"]
+    end
+    subgraph z3["Zone 3 · Scheduled jobs (systemd timers)"]
+      bk["💾 Backup"]
+      hl["🩺 Health check"]
+      aw["👁️ Audit watch"]
+      mt["🔧 VPN + cert upkeep"]
+    end
+  end
+  drive["☁️ Google Drive<br/>encrypted backups<br/>(BACKUP_RCLONE_REMOTE)"]
+  dc["💬 Discord<br/>alerts (optional: NOTIFY_ENABLED)"]
+  bw["🔐 Bitwarden SM<br/>(optional: BWS_ENABLED)"]
+  ovh["🌐 OVH DNS + Let's Encrypt<br/>(optional: OPENBAO_DOMAIN)"]
+
+  admin -->|"1 connect"| ufw
+  ufw -->|"2 SSH allowed"| ssh
+  ssh -->|"3 shell"| prj
+  f2b -.->|"reads failed logins"| ssh
+  f2b -.->|"blocks IPs"| ufw
+  dev -->|"VPN port"| ufw
+  ufw --> ovpn --> stun -->|"TLS"| ob
+  ssh -.->|"SSH tunnel -L<br/>(also possible)"| ob
+  gh -->|"git clone"| prj
+  prj <-->|"secrets network"| ob
+  bk & mt -->|"own 1-hour login"| ob
+  ob -->|"audit log"| aw
+  bk -->|"encrypted copy"| drive
+  bk & hl & aw & mt -->|"alerts"| dc
+  ob -.->|"generated secrets"| bw
+  mt -.->|"DNS challenge"| ovh
+```
+
+
 ## Features
 
 | Area | Component | What you get | Script | |
