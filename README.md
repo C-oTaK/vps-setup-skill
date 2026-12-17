@@ -34,64 +34,14 @@ gives private, TLS-protected access to OpenBao.
 
 In plain words: you control a private server (the VPS) from your computer. The server keeps every
 password in one vault (OpenBao), runs your projects in Docker, backs the vault up every day and tells
-you on Discord when something is wrong. Boxes with a dashed border are optional.
+you on Discord when something is wrong. Dashed boxes are optional.
 
-```mermaid
-flowchart LR
-  subgraph OUT["Your side"]
-    YOU["Your computer<br/>(SSH, bootstrap.sh)"]
-    DEV["Your devices<br/>(VPN profile)"]
-  end
+![Architecture overview: you, the front door, the server, automatic helpers and outside services](docs/architecture-overview.png)
 
-  subgraph VPS["The VPS (OVH, Ubuntu)"]
-    direction TB
-    subgraph GATE["Entrance"]
-      FW["Firewall (UFW) + fail2ban<br/>open: SSH on a custom port,<br/>VPN port (if VPN on)"]
-      SSHD["SSH: keys only<br/>2 logins: you (admin) and claude"]
-    end
-    subgraph DOCK["Docker (everything listens on 127.0.0.1 only)"]
-      PRJ["Your projects<br/>(run by the claude login)"]
-      OB[("OpenBao vault<br/>all passwords and keys,<br/>audit log")]
-    end
-    subgraph TIM["Automatic jobs (systemd timers)"]
-      BK["Daily backup 03:15"]
-      HL["Daily health check 08:00"]
-      AW["Audit watch every 5 min<br/>(reads the vault audit log)"]
-      MT["VPN and certificate upkeep"]
-    end
-    VPNS["OpenVPN + TLS front (stunnel)<br/>vault reachable at :8443"]:::opt
-    LOCAL["Local snapshots<br/>/var/backups/openbao (14 days)"]
-  end
-
-  GH["GitHub<br/>skill repo + your project code"]
-  DRIVE["Google Drive<br/>encrypted copy (7 days)"]
-  DC["Discord<br/>alerts + success messages"]
-  BW["Bitwarden Secrets Manager<br/>copy of generated secrets"]:::opt
-  OVH["OVH DNS + Let's Encrypt<br/>certificate for the vault"]:::opt
-
-  YOU -->|"SSH"| FW --> SSHD
-  SSHD --> PRJ
-  GH -->|"git clone (deploy keys)"| PRJ
-  PRJ <-->|"private 'secrets' network:<br/>read own secrets"| OB
-  BK -->|"own short-lived login"| OB
-  BK --> LOCAL
-  BK -->|"rclone, encrypted"| DRIVE
-  MT -->|"own short-lived login"| OB
-  MT -->|"certbot DNS challenge"| OVH
-  OB -->|"audit log"| AW
-  BK & HL & AW & MT -->|"errors, warnings, successes"| DC
-  DEV -->|"VPN"| FW
-  FW --> VPNS -->|"TLS"| OB
-  OB -.->|"secrets generated during install"| BW
-  classDef opt stroke-dasharray: 5 5;
-```
-
-**How to read it**
-- **Entrance:** from the internet only the SSH port (and the VPN port when the VPN is on) is open; everything else on the server is reachable from the server itself only.
-- **The vault:** projects and jobs fetch passwords from OpenBao instead of keeping them in files. Each job (backup, alerts, certificates...) has its own login that works once and gives a pass lasting at most one hour, limited to its own secret.
-- **Safety nets:** the vault is snapshotted every day (kept on the server, and encrypted on Google Drive), a failed job or a suspicious vault access sends a Discord message, and the daily check warns before things break.
-- **Optional parts:** the VPN lets your devices reach the vault over TLS; the domain gets a Let's Encrypt certificate through OVH DNS; Bitwarden keeps a copy of the secrets generated during the install.
-- Port numbers, commands and per-service details: [`docs/CHEATSHEET.md`](docs/CHEATSHEET.md) and [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md).
+- **Locked down:** from the internet only the SSH port (and the VPN port when the VPN is on) is open; everything else on the server is reachable from the server itself only.
+- **Passwords in one vault:** projects and helpers fetch passwords from OpenBao instead of keeping them in files. Each helper has its own login that works once and gives a pass lasting at most one hour, limited to its own secret.
+- **Backups and alerts:** the vault is snapshotted every day (kept on the server and, encrypted, on Google Drive), and Discord tells you when something fails or needs attention.
+- Ports, commands and per-service details: [`docs/CHEATSHEET.md`](docs/CHEATSHEET.md) and [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md).
 
 ## Features
 
