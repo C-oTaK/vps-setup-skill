@@ -103,6 +103,17 @@ flowchart LR
   bk & hl & aw & mt -->|"alerts"| dc
   ob -.->|"generated secrets"| bw
   mt -.->|"DNS challenge"| ovh
+
+  %% Explicit colors so the diagram reads the same in light and dark mode
+  classDef box fill:#ffffff,stroke:#334155,stroke-width:1.5px,color:#0f172a
+  classDef optional fill:#ffffff,stroke:#334155,stroke-width:1.5px,color:#0f172a,stroke-dasharray:5 5
+  class admin,dev,gh,ufw,f2b,ssh,stun,ob,prj,bk,hl,aw,mt,drive box
+  class ovpn,bw,ovh,dc optional
+  style vps fill:#f5f3ff,stroke:#7c3aed,color:#1e1b4b
+  style z1 fill:#ecfeff,stroke:#0891b2,color:#164e63
+  style z2 fill:#fff7ed,stroke:#ea580c,color:#7c2d12
+  style z3 fill:#f0fdf4,stroke:#16a34a,color:#14532d
+  linkStyle default stroke:#64748b,stroke-width:1.5px
 ```
 
 
