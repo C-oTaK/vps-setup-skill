@@ -3,6 +3,7 @@
 One page: the command, and what it does. Everything here was installed by `vps-setup`.
 Commands marked **sudo** need your admin login (`ADMIN_USER`); run them from an SSH session on the VPS.
 Details, logs and troubleshooting per service: [CHEATSHEET.md](CHEATSHEET.md).
+`bao` and `docker` need `sudo` from your admin login: only the `claude` account is in the `docker` group.
 
 ## Install and settings
 | Command | What it does |
@@ -20,20 +21,20 @@ Details, logs and troubleshooting per service: [CHEATSHEET.md](CHEATSHEET.md).
 ## OpenBao (secrets vault)
 | Command | What it does |
 |---|---|
-| `bao status` | Shows whether the vault is sealed or unsealed |
-| `bao-unseal` | After a reboot (manual unseal): type 3 of the 5 keys at the hidden prompt |
-| `bao login -method=userpass username=<name>` | Logs in with your own OpenBao admin login |
+| `sudo bao status` | Shows whether the vault is sealed or unsealed |
+| `sudo bao-unseal` | After a reboot (manual unseal): type 3 of the 5 keys at the hidden prompt |
+| `bao login -method=userpass username=<name>` | Run on your PC over the VPN (needs the `bao` CLI there): logs in with your own OpenBao admin login |
 | `sudo vps-job-token status` | Which scheduled jobs have a working OpenBao login |
 | `sudo vps-job-token reset <job>\|all` | Gives a job a fresh login when it says "login refused" |
-| `docker logs openbao` | OpenBao's own log |
+| `sudo docker logs openbao` | OpenBao's own log |
 
 ## Backups
 | Command | What it does |
 |---|---|
 | `sudo systemctl start openbao-backup` | Takes a backup right now |
 | `sudo vps-backup-verify` | Checks the Google Drive copy can be read and matches its checksum |
-| `journalctl -u openbao-backup -n 20 --no-pager` | Last lines of the latest backup run |
-| `ls -lt /var/backups/openbao` | Local snapshots, newest first |
+| `sudo journalctl -u openbao-backup -n 20 --no-pager` | Last lines of the latest backup run |
+| `sudo ls -lt /var/backups/openbao` | Local snapshots, newest first |
 
 ## Alerts (Discord)
 | Command | What it does |

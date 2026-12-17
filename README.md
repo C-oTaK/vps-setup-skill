@@ -167,10 +167,11 @@ sudo vps-config show                # print the settings kept in OpenBao
 
 ### OpenBao (secrets)
 ```bash
-bao status                          # is OpenBao sealed?
-bao-unseal                          # unseal after a reboot (3 of 5 keys, hidden prompt)
+sudo bao status                     # is OpenBao sealed?
+sudo bao-unseal                     # unseal after a reboot (3 of 5 keys, hidden prompt)
 sudo vps-job-token status           # do the scheduled jobs have a working login?
 ```
+- `sudo` is needed because only the `claude` login is in the `docker` group, not your admin login.
 - `bao` is a small wrapper that runs OpenBao's CLI inside its Docker container.
 
 ### Backups

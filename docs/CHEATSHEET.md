@@ -19,6 +19,8 @@ unusual flags are explained the first time they appear.
 | Projects of the `claude` account | `/home/claude/projects/` |
 | VPN profiles you create | `~/vpn-clients/` of your admin login |
 
+Note: `bao` and `docker` need `sudo` from your admin login (only `claude` is in the `docker` group); in section 9 you are `claude`, so no `sudo` there.
+
 Accounts: your admin login (`ADMIN_USER`, key-only SSH, sudo with a password), `claude` (no sudo,
 in the `docker` group, runs projects), `root` (no SSH login by default).
 
@@ -91,13 +93,13 @@ Runs in Docker as the container `openbao`, reachable on `127.0.0.1:8200` only (a
 `bao` on the host is a small wrapper that runs the `bao` CLI inside the container.
 
 ```bash
-bao status                       # sealed? initialized? (exit code 2 = sealed)
-bao-unseal                       # manual unseal after reboot: 3 of the 5 keys, hidden prompt
-bao login -method=userpass username=<name>   # your own admin login
-docker logs openbao              # container log
-docker ps --filter name=openbao  # is it running and healthy?
-cd /opt/openbao && docker compose up -d --force-recreate   # restart after editing config/openbao.hcl
-tail -n 20 /opt/openbao/logs/audit.log       # raw audit log (rotated weekly by logrotate)
+sudo bao status                  # sealed? initialized? (exit code 2 = sealed)
+sudo bao-unseal                  # manual unseal after reboot: 3 of the 5 keys, hidden prompt
+bao login -method=userpass username=<name>   # on your PC over the VPN (needs the bao CLI there): your own admin login
+sudo docker logs openbao         # container log
+sudo docker ps --filter name=openbao   # is it running and healthy?
+cd /opt/openbao && sudo docker compose up -d --force-recreate   # restart after editing config/openbao.hcl
+sudo tail -n 20 /opt/openbao/logs/audit.log       # raw audit log (rotated weekly by logrotate)
 ```
 - `docker exec` is what `bao` uses inside: `docker exec -i -e BAO_TOKEN openbao bao ...`; `-e BAO_TOKEN` passes the token by name so it never appears on a command line.
 - `--force-recreate` rebuilds the container so it re-reads the config.
@@ -128,12 +130,13 @@ Daily snapshot of OpenBao at 03:15: saved to `/var/backups/openbao` (14 days), p
 with rclone to Google Drive (7 days) when configured. Skipped, with an error, when OpenBao is sealed.
 ```bash
 sudo systemctl start openbao-backup                     # run a backup now
-journalctl -u openbao-backup -n 20 --no-pager           # last log lines
+sudo journalctl -u openbao-backup -n 20 --no-pager     # last log lines
 systemctl list-timers openbao-backup.timer              # next run
-ls -lt /var/backups/openbao | head                      # newest snapshots
-cd /var/backups/openbao && sha256sum -c <snapshot>.sha256   # check a snapshot is intact
+sudo ls -lt /var/backups/openbao | head                 # newest snapshots
+sudo sh -c 'cd /var/backups/openbao && sha256sum -c <snapshot>.sha256'   # check a snapshot is intact
 sudo vps-backup-verify                                  # check the Drive copy: lists files, downloads newest, checks checksum
 ```
+- `sudo sh -c '...'` runs the whole quoted line as root (the folder is root-only, so `cd` itself needs it).
 - `journalctl -u <unit>` shows a service's log; `-n 20` = last 20 lines; `--no-pager` prints straight to the screen instead of opening a scrolling viewer.
 - `vps-backup-verify` works in RAM and cleans up after itself.
 - A snapshot is `openbao-<date>.snap`, with a `.sha256` fingerprint and a `openbao-config-<date>.tgz` (compose + config).
@@ -173,7 +176,7 @@ sudo vpn-client revoke <name>      # cut off a lost device (effective on its nex
 sudo vpn-client renew-server       # re-issue server + OpenBao TLS certs now
 sudo vpn-client backup             # save CA and server certs to Bitwarden SM
 systemctl status openvpn-server@server stunnel@openbao
-journalctl -u openvpn-server@server -n 30 --no-pager
+sudo journalctl -u openvpn-server@server -n 30 --no-pager
 ```
 - Names: letters, digits, `.`, `_`, `-`, up to 64.
 - The profile (`.ovpn`) is secret: copy it to the device, then delete it from the server and your PC.
