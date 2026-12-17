@@ -34,3 +34,45 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx semantic-release
+
+  # After every push to main (a develop -> main merge), bring develop up to
+  # date with main so the release tags made on main (v1.0.1, ...) are in
+  # develop's history. Without this, semantic-release on develop never sees
+  # those tags and keeps numbering betas from the old version
+  # (v1.0.0-beta.N). This job never creates a tag or a release: it only moves
+  # the develop branch.
+  sync-develop:
+    needs: release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # push to develop
+    env:                    # author of the merge commit, when one is needed
+      GIT_AUTHOR_NAME: github-actions[bot]
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+          fetch-depth: 0
+      - name: Bring develop up to date with main
+        run: |
+          set -euo pipefail
+          git fetch origin main develop
+          if git merge-base --is-ancestor origin/main origin/develop; then
+            echo "develop already contains main: nothing to do."
+          elif git merge-base --is-ancestor origin/develop origin/main; then
+            echo "develop has no commits of its own: fast-forwarding it to main."
+            git push origin origin/main:refs/heads/develop
+          else
+            echo "develop has commits main does not: merging main into develop."
+            git reset --hard origin/develop
+            if ! git merge --no-ff --no-edit -m "chore: merge main into develop" origin/main; then
+              git merge --abort || true
+              echo "::error::main and develop conflict: merge main into develop by hand (in a PR)."
+              exit 1
+            fi
+            git push origin HEAD:refs/heads/develop
+          fi
