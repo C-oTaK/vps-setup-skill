@@ -230,8 +230,7 @@ request enforces it.
 | `fix:` | patch (1.0.**1**) |
 | `feat:` | minor (1.**1**.0) |
 | `feat!:` or a `BREAKING CHANGE:` footer | major (**2**.0.0) |
-| `docs:` | patch (the docs ship with the skill, so documentation changes are released too) |
-| `chore:`, `ci:`, `refactor:`, `test:`, `style:`, `build:`, `perf:` | no release |
+| `docs:`, `chore:`, `ci:`, `refactor:`, `test:`, `style:`, `build:`, `perf:` | no release |
 
 ### Workflow
 
