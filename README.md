@@ -30,6 +30,93 @@ gives private, TLS-protected access to OpenBao.
 - **Restorable:** a plain-language restore runbook (same server, new VPS, Drive only, practice drill) is in [`ovh-vps-setup/RESTORE.md`](ovh-vps-setup/RESTORE.md); `vps-backup-verify` checks the offsite copy in one command.
 - **Versioned:** each release is a git tag; the server runs a chosen tag and updates with git.
 
+## Architecture
+
+In plain words: you control a private server (the VPS) from your computer. The server keeps every
+password in one vault (OpenBao), runs your projects in Docker, backs the vault up every day and tells
+you on Discord when something is wrong. Dashed boxes are optional.
+
+![Architecture overview: you, the front door, the server, automatic helpers and outside services](docs/architecture-overview.png)
+
+- **Locked down:** from the internet only the SSH port (and the VPN port when the VPN is on) is open; everything else on the server is reachable from the server itself only.
+- **Passwords in one vault:** projects and helpers fetch passwords from OpenBao instead of keeping them in files. Each helper has its own login that works once and gives a pass lasting at most one hour, limited to its own secret.
+- **Backups and alerts:** the vault is snapshotted every day (kept on the server and, encrypted, on Google Drive), and Discord tells you when something fails or needs attention.
+- Ports, commands and per-service details: [`docs/CHEATSHEET.md`](docs/CHEATSHEET.md) and [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md).
+
+### Detailed view
+
+**What this shows:** the expected result after a full install. Parts marked *optional* are switched on or off in `config.env` with a `yes`/`no` (or filled-in) variable, so your server only has the ones you enabled:
+
+| Optional part | Variable | Default |
+|---|---|---|
+| OpenVPN and the TLS front for OpenBao (remote access to the vault) | `VPN_ENABLED` (+ `VPN_OPENBAO`) | `no` |
+| Domain name and Let's Encrypt certificate for the vault | `OPENBAO_DOMAIN` | empty (off) |
+| Bitwarden Secrets Manager copy of generated secrets | `BWS_ENABLED` | `no` |
+| Discord alerts | `NOTIFY_ENABLED` | `no` |
+| Google Drive copy of the backups | `BACKUP_RCLONE_REMOTE` | `gdrive-crypt:openbao` (empty = no offsite copy) |
+
+OpenBao is never exposed to the internet: it listens on `127.0.0.1` only. With the VPN on, it is reached through the VPN and TLS. Without the VPN, there is no network path to it other than the SSH tunnel (`ssh -L`) that SSH allows for key holders; they still need an OpenBao login.
+
+```mermaid
+flowchart LR
+  admin["👤 You<br/>(admin)"]
+  dev["📱 Your devices<br/>with a VPN profile"]
+  gh["🐙 GitHub<br/>code"]
+  subgraph vps["🖥️ VPS (OVH, Ubuntu)"]
+    direction LR
+    subgraph z1["Zone 1 · Entrance (internet-facing)"]
+      ufw["🧱 UFW firewall<br/>opens only the SSH port<br/>and the VPN port;<br/>rate-limits SSH"]
+      f2b["🚫 fail2ban<br/>bans IPs after<br/>failed logins"]
+      ssh["🔑 sshd<br/>keys only, no root"]
+      ovpn["🔒 OpenVPN<br/>(optional: VPN_ENABLED)"]
+    end
+    subgraph z2["Zone 2 · Server (127.0.0.1 only)"]
+      stun["🔐 stunnel TLS :8443<br/>only on the VPN interface<br/>(VPN_OPENBAO)"]
+      ob[("🗝️ OpenBao<br/>vault + audit log<br/>port 8200 local only")]
+      prj["📦 Project containers<br/>run by claude"]
+    end
+    subgraph z3["Zone 3 · Scheduled jobs (systemd timers)"]
+      bk["💾 Backup"]
+      hl["🩺 Health check"]
+      aw["👁️ Audit watch"]
+      mt["🔧 VPN + cert upkeep"]
+    end
+  end
+  drive["☁️ Google Drive<br/>encrypted backups<br/>(BACKUP_RCLONE_REMOTE)"]
+  dc["💬 Discord<br/>alerts (optional: NOTIFY_ENABLED)"]
+  bw["🔐 Bitwarden SM<br/>(optional: BWS_ENABLED)"]
+  ovh["🌐 OVH DNS + Let's Encrypt<br/>(optional: OPENBAO_DOMAIN)"]
+
+  admin -->|"1 connect"| ufw
+  ufw -->|"2 SSH allowed"| ssh
+  ssh -->|"3 shell"| prj
+  f2b -.->|"reads failed logins"| ssh
+  f2b -.->|"blocks IPs"| ufw
+  dev -->|"VPN port"| ufw
+  ufw --> ovpn --> stun -->|"TLS"| ob
+  ssh -.->|"SSH tunnel -L<br/>(also possible)"| ob
+  gh -->|"git clone"| prj
+  prj <-->|"secrets network"| ob
+  bk & mt -->|"own 1-hour login"| ob
+  ob -->|"audit log"| aw
+  bk -->|"encrypted copy"| drive
+  bk & hl & aw & mt -->|"alerts"| dc
+  ob -.->|"generated secrets"| bw
+  mt -.->|"DNS challenge"| ovh
+
+  %% Explicit colors so the diagram reads the same in light and dark mode
+  classDef box fill:#ffffff,stroke:#334155,stroke-width:1.5px,color:#0f172a
+  classDef optional fill:#ffffff,stroke:#334155,stroke-width:1.5px,color:#0f172a,stroke-dasharray:5 5
+  class admin,dev,gh,ufw,f2b,ssh,stun,ob,prj,bk,hl,aw,mt,drive box
+  class ovpn,bw,ovh,dc optional
+  style vps fill:#f5f3ff,stroke:#7c3aed,color:#1e1b4b
+  style z1 fill:#ecfeff,stroke:#0891b2,color:#164e63
+  style z2 fill:#fff7ed,stroke:#ea580c,color:#7c2d12
+  style z3 fill:#f0fdf4,stroke:#16a34a,color:#14532d
+  linkStyle default stroke:#64748b,stroke-width:1.5px
+```
+
+
 ## Features
 
 | Area | Component | What you get | Script | |
@@ -61,6 +148,52 @@ See [`ovh-vps-setup/SKILL.md`](ovh-vps-setup/SKILL.md) for what it builds and ho
 
 **Seeing `?` instead of arrows in the shell prompt?** Install the MesloLGS NF font on the computer
 you connect from and select it in your terminal (links and steps in SKILL.md, Troubleshooting).
+
+## Command reference
+
+Once installed, the VPS has a few helper commands. Full lists: [`docs/CHEATSHEET-QUICK.md`](docs/CHEATSHEET-QUICK.md)
+(one page, command → what it does) and [`docs/CHEATSHEET.md`](docs/CHEATSHEET.md) (by service, with logs and
+troubleshooting). The main ones, run on the VPS:
+
+### Install and settings
+```bash
+sudo vps-setup                      # run the install steps not done yet (resumes after a reboot)
+vps-setup status                    # which steps are done, which is next
+sudo vps-setup rerun <step>         # run one step again after changing a setting
+sudo vps-config show                # print the settings kept in OpenBao
+```
+- `vps-setup` remembers finished steps, so re-running it is safe.
+- `vps-config` reads the settings from OpenBao, where they live after the first run.
+
+### OpenBao (secrets)
+```bash
+sudo bao status                     # is OpenBao sealed?
+sudo bao-unseal                     # unseal after a reboot (3 of 5 keys, hidden prompt)
+sudo vps-job-token status           # do the scheduled jobs have a working login?
+```
+- `sudo` is needed because only the `claude` login is in the `docker` group, not your admin login.
+- `bao` is a small wrapper that runs OpenBao's CLI inside its Docker container.
+
+### Backups
+```bash
+sudo systemctl start openbao-backup # take a backup now
+sudo vps-backup-verify              # check the Google Drive copy is readable and intact
+```
+
+### Alerts and scheduled jobs
+```bash
+sudo vps-notify info "hello"        # test the Discord alerts
+sudo vps-health                     # run the daily health check now
+systemctl list-timers               # scheduled jobs and their next run
+systemctl --failed                  # units that failed
+```
+
+### VPN (optional)
+```bash
+sudo vpn-client add <name>          # new device profile in ~/vpn-clients/
+sudo vpn-client list                # devices and expiry dates
+sudo vpn-client revoke <name>       # cut off a lost device
+```
 
 ## Get it onto the VPS
 
