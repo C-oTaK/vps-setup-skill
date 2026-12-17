@@ -30,6 +30,44 @@ gives private, TLS-protected access to OpenBao.
 - **Restorable:** a plain-language restore runbook (same server, new VPS, Drive only, practice drill) is in [`ovh-vps-setup/RESTORE.md`](ovh-vps-setup/RESTORE.md); `vps-backup-verify` checks the offsite copy in one command.
 - **Versioned:** each release is a git tag; the server runs a chosen tag and updates with git.
 
+## Architecture
+
+```mermaid
+flowchart LR
+  PC["Your PC<br/>(WSL / terminal)"]
+  GH["GitHub<br/>(skill repo + project repos)"]
+  subgraph VPS["OVH VPS (Ubuntu LTS)"]
+    direction TB
+    FW["UFW + fail2ban<br/>SSH on custom port, keys only"]
+    subgraph Docker["Docker (ports on 127.0.0.1 only)"]
+      OB[("OpenBao<br/>vault, KV v2")]
+      PRJ["Project containers<br/>(run by claude)"]
+      SEC{{"internal 'secrets' network"}}
+    end
+    JOBS["systemd timers<br/>backup, daily health, audit watch,<br/>VPN maintenance, certbot"]
+    VPNS["OpenVPN + stunnel<br/>(optional)"]
+  end
+  Drive[("Google Drive<br/>encrypted snapshots")]
+  BW["Bitwarden SM<br/>(optional escrow)"]
+  DC["Discord<br/>alerts + successes"]
+  OVH["OVH DNS<br/>Let's Encrypt (optional)"]
+
+  PC -- "bootstrap.sh, SSH" --> FW
+  FW --> PRJ
+  GH -- "git clone (deploy keys)" --> VPS
+  PRJ --- SEC --- OB
+  JOBS -- "single-use AppRole login,<br/>1-hour token" --> OB
+  JOBS -- "daily snapshot (rclone crypt)" --> Drive
+  JOBS -- "errors, warnings, successes" --> DC
+  JOBS -- "DNS-01 challenge" --> OVH
+  OB -. "generated secrets" .-> BW
+  PC -- "VPN profile (.ovpn)" --> VPNS
+  VPNS -- "https :8443 over the tunnel" --> OB
+```
+- **Access:** only SSH (custom port) is open to the internet; everything else is on `127.0.0.1` or behind the VPN.
+- **Secrets:** projects and scheduled jobs read secrets from OpenBao; each job has its own single-use login and short-lived token.
+- **Resilience:** daily snapshots stay local (14 days) and go encrypted to Google Drive (7 days); alerts reach you on Discord.
+
 ## Features
 
 | Area | Component | What you get | Script | |
