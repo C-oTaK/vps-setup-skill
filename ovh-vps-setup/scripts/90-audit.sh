@@ -6,6 +6,42 @@ pass=0; fail=0
 chk() { if eval "$2" &>/dev/null; then ok "$1"; ((pass++)); else echo -e "${RED}[FAIL]${NC} $1"; ((fail++)); fi; }
 sshv() { sshd -T 2>/dev/null | grep -qi "^$1 $2$"; }
 
+# Passwordless sudo rules, one per line: comment lines dropped, "\" continuations joined.
+nopasswd_rules() {
+  cat /etc/sudoers /etc/sudoers.d/* 2>/dev/null \
+    | awk '/^[[:space:]]*#/ {next} { if (sub(/\\$/, "")) { buf = buf $0 " "; next } print buf $0; buf = "" }' \
+    | grep NOPASSWD
+}
+# A passwordless rule is accepted only when it is as narrow as a CI runner's deploy rule, e.g.
+#   runner-x ALL=(claude) NOPASSWD: /usr/local/sbin/infra-deploy x *, /usr/local/sbin/infra-notify x *
+# - one plain user (no %group, alias or ALL) may run commands as one other plain user,
+# - that user is not root (uid 0) and has no sudo, so the rule gives no sudo-root access,
+# - every command is a full path (no ALL, no wildcard, no sudoedit) to a file owned by root,
+#   in a folder owned by root, neither writable by anyone else (links are followed).
+# Arguments are not checked: with "*" the command itself must validate what it is given.
+# Anything the check does not recognise (aliases, other tags, "!authenticate") fails.
+nopasswd_narrow() {
+  local re='^[[:space:]]*[a-z_][a-z0-9_-]*[[:space:]]+[A-Za-z0-9_.-]+[[:space:]]*=[[:space:]]*\(([a-z_][a-z0-9_-]*)\)[[:space:]]*NOPASSWD:[[:space:]]*(.+)$'
+  local rule as list cmds cmd path f
+  ! cat /etc/sudoers /etc/sudoers.d/* 2>/dev/null | grep -v '^[[:space:]]*#' | grep -q '!authenticate' || return 1
+  while IFS= read -r rule; do
+    [[ "$rule" =~ $re ]] || return 1
+    as="${BASH_REMATCH[1]}"; list="${BASH_REMATCH[2]}"
+    [[ "$list" != *[:=\(\)]* ]] || return 1   # one rule per line: no second "user host=(...)" after ":"
+    [[ "$as" != root && "$(id -u "$as" 2>/dev/null)" =~ ^[1-9][0-9]*$ ]] || return 1
+    ! id -nG "$as" | grep -qwE 'sudo|admin|wheel' || return 1
+    IFS=',' read -ra cmds <<< "$list"
+    for cmd in "${cmds[@]}"; do
+      read -r path _ <<< "$cmd"
+      [[ "$path" =~ ^/[A-Za-z0-9_./-]+$ && "$path" != *..* && "$(basename "$path")" != sudoedit ]] || return 1
+      path="$(realpath -e "$path" 2>/dev/null)" || return 1
+      for f in "$path" "$(dirname "$path")"; do
+        [[ "$(stat -c %u "$f")" == 0 && $(( 0$(stat -c %a "$f") & 022 )) == 0 ]] || return 1
+      done
+    done
+  done < <(nopasswd_rules)
+}
+
 [[ "$HOSTNAME_FROM_CONFIG" == no ]] || chk "Hostname is $SERVER_HOSTNAME (kept across reboots)" \
     "[ \"$(hostnamectl --static 2>/dev/null || hostname)\" = \"$SERVER_HOSTNAME\" ] && { [ ! -d /etc/cloud/cloud.cfg.d ] || grep -qs '^preserve_hostname: true' /etc/cloud/cloud.cfg.d/99-vps-setup-hostname.cfg; }"
 if [[ "$ROOT_SSH_LOGIN" == no ]]; then
@@ -26,7 +62,7 @@ chk "UFW default deny incoming"      "ufw status verbose | grep -q 'deny (incomi
 chk "fail2ban sshd jail"             "fail2ban-client status sshd"
 chk "fail2ban recidive jail"         "fail2ban-client status recidive"
 chk "Unattended upgrades enabled"    "systemctl is-enabled unattended-upgrades"
-chk "No passwordless sudo"           "! grep -rqs NOPASSWD /etc/sudoers /etc/sudoers.d"
+chk "No broad passwordless sudo"     "nopasswd_narrow"
 chk "$CLAUDE_USER has no sudo"       "! id -nG $CLAUDE_USER | grep -qw sudo"
 chk "Docker default bind 127.0.0.1"  "jq -e '.ip==\"127.0.0.1\"' /etc/docker/daemon.json"
 chk "No container published on 0.0.0.0 (except 80/443)" \
@@ -63,5 +99,9 @@ chk "Backup timer active"            "systemctl is-active openbao-backup.timer"
 chk "Backup less than 2 days old"    "find $BACKUP_DIR -name '*.snap' -mtime -2 | grep -q ."
 chk "Reboot not pending"             "[ ! -f /var/run/reboot-required ]"
 
+if nopasswd_rules | grep -q .; then
+  echo; info "Passwordless sudo rules (each must stay narrow, see nopasswd_narrow):"
+  nopasswd_rules | sed 's/^[[:space:]]*/  /'
+fi
 echo; info "Listening sockets:"; ss -tlnH | awk '{print "  "$4}' | sort -u
 echo; echo "Passed: $pass  Failed: $fail"; ((fail==0))
